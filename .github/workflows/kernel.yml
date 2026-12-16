@@ -8,6 +8,7 @@ on:
       - 'mac/ci.sh'
       - 'xnu/amd-*.patch'
       - 'xnu/ryxunx_amd.h'
+      - 'xnu/public-headers/**'
       - 'sources.env'
       - 'tools/fetch.sh'
       - '.github/workflows/kernel.yml'

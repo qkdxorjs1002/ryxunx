@@ -24,6 +24,14 @@ checkout AvailabilityVersions 149b1777f3e8c2133042d8e188f72e3adf6a7110
 checkout libdispatch 2361ffb78a76f7ee488cd052eb0bc5c767118bf9
 mkdir "$work/src"
 git -C "$XNU_SRC" archive "$XNU_COMMIT" | tar -xf - -C "$work/src"
+# A matching development header tree, if supplied, always takes precedence.
+for relative in CoreEntitlements/V2 CodeSignature; do
+    if [[ -n ${XNU_EXTRA_HEADERS:-} && -d $XNU_EXTRA_HEADERS/$relative ]]; then
+        ditto "$XNU_EXTRA_HEADERS/$relative" "$work/src/EXTERNAL_HEADERS/$relative"
+    elif [[ ! -d "$work/src/EXTERNAL_HEADERS/$relative" ]]; then
+        ditto "$repo/xnu/public-headers/$relative" "$work/src/EXTERNAL_HEADERS/$relative"
+    fi
+done
 # Apple stopped including TrustCache in EXTERNAL_HEADERS. Use a matching
 # header set supplied on the Mac when available. The fallback is Apple's
 # last public set and can establish source compatibility only. Do not link
