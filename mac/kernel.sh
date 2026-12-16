@@ -101,6 +101,27 @@ test -s "$kernel"
 lipo "$kernel" -verify_arch x86_64
 otool -hv "$kernel"
 shasum -a 256 "$kernel"
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+    python3 - "$kernel" <<'PY'
+import os, struct, sys
+with open(sys.argv[1], "rb") as stream:
+    header = stream.read(32)
+    magic, cpu, sub, typ, n, size = struct.unpack_from("<6I", header)
+    print(f"::notice title=XNU link::Intel kernel bytes={os.fstat(stream.fileno()).st_size} magic={magic:#x} cpu={cpu:#x} type={typ} commands={n}")
+    if magic == 0xfeedfacf and size < 16 << 20:
+        data, pos = stream.read(size), 0
+        for i in range(n):
+            cmd, length = struct.unpack_from("<II", data, pos)
+            if cmd == 25:
+                name, va, vs, off, fs, maximum, initial = struct.unpack_from("<16s4QII", data, pos+8)
+                if name.rstrip(bytes(1)) == b"__HIB":
+                    print(f"::notice title=XNU HIB::size={vs} backed={fs} protection={initial}/{maximum}")
+            elif cmd == 5:
+                kind, count = struct.unpack_from("<II", data, pos+8)
+                print(f"::notice title=XNU entry::thread size={length} kind={kind} words={count}")
+            pos += length
+PY
+fi
 mkdir -p "$OUT/intel"
 cp "$kernel" "$OUT/intel/$kernel_name"
 cd "$repo"

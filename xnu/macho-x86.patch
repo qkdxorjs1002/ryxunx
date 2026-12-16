@@ -14,7 +14,7 @@
  }
  
  static int cstr_bounded_eq(const char *s, unsigned long max_len, const char *want)
-@@ -48,16 +48,32 @@
+@@ -48,16 +48,59 @@
  	for (const struct lc *l = (const void *)((img)->file + sizeof(struct mh64)), *_e = (const void *)((img)->file + sizeof(struct mh64) + ((const struct mh64 *)(img)->file)->sizeofcmds); \
  	     _lci < _ncmds && LC_OK(l, _e); _lci++, l = (const void *)((const char *)l + l->cmdsize))
  
@@ -28,6 +28,33 @@
 +		return -ENOEXEC;
 +	x_memcpy(rip, t + 2 + 2 * 16, sizeof(*rip));
 +	return *rip ? 0 : -ENOEXEC;
++}
++
++/* A standalone Intel DEVELOPMENT kernel puts its 32-bit reset path in
++ * __HIB,__text (osfmk/x86_64/start.s). This mixed segment is not an
++ * executable mapping in the host. Recognize only a file-backed section
++ * with the matching entry symbol, for read-only inspection. This exception
++ * must never apply to the MH_FILESET passed to the UEFI test loader. */
++static int raw_hib_metadata(struct xnu_image *img, const struct seg64 *seg)
++{
++	const struct sect64 *sc = (const void *)(seg + 1);
++
++	if (img->filetype != 2 || x_strncmp(seg->segname, "__HIB", 16) ||
++	    img->entry < seg->vmaddr || img->entry - seg->vmaddr >= seg->filesize ||
++	    !img->symtab || (img->symtab->symoff & 7))
++		return 0;
++	for (u32_t i = 0; i < seg->nsects; ++i) {
++		const struct sect64 *s = sc + i;
++
++		if (x_strncmp(s->segname,"__HIB",16) || x_strncmp(s->sectname,"__text",16) ||
++		    (s->flags & 0xff) || s->addr < seg->vmaddr || s->addr > img->entry ||
++		    img->entry - s->addr >= s->size ||
++		    s->size > seg->filesize - (s->addr - seg->vmaddr) ||
++		    s->offset != seg->fileoff + (s->addr - seg->vmaddr))
++			continue;
++		return macho_sym(img, "__start") == img->entry || macho_sym(img, "_pstart") == img->entry;
++	}
++	return 0;
 +}
 +
  int macho_load(struct xnu_image *img, const void *file, unsigned long size, unsigned long extra)
@@ -50,7 +77,7 @@
  		return -ENOEXEC;
  	img->vmlow = ~0ULL; img->vmhigh = 0;
  	FOR_EACH_LC(img, l) {
-@@ -86,11 +102,8 @@
+@@ -86,11 +129,8 @@
  				return -ENOEXEC;
  			img->symtab = (const void *)l;
  		} else if (l->cmd == LC_UNIXTHREAD) {
@@ -64,7 +91,7 @@
  		}
  	}
  	if (img->vmhigh <= img->vmlow)
-@@ -109,15 +122,17 @@
+@@ -109,15 +149,17 @@
  			if (fe->entry_id >= fe->cmdsize ||
  			    !cstr_bounded_eq((const char *)fe + fe->entry_id, fe->cmdsize - fe->entry_id, "com.apple.kernel"))
  				continue;
@@ -84,7 +111,7 @@
  				if (kl->cmd == LC_SYMTAB) {
  					if (kl->cmdsize < sizeof(struct symtab_lc))
  						return -ENOEXEC;
-@@ -134,15 +149,18 @@
+@@ -134,15 +176,19 @@
  		    (u64_t)st->stroff > size || (u64_t)st->strsize > size - st->stroff)
  			return -ENOEXEC;
  	}
@@ -103,8 +130,9 @@
 +	FOR_EACH_LC(img, l) {
 +		if (l->cmd == LC_SEGMENT_64) {
 +			const struct seg64 *s = (const void *)l;
-+			if (s->vmsize && (s->initprot & 4) && img->entry >= s->vmaddr &&
-+			    img->entry - s->vmaddr < s->filesize)
++			if (s->vmsize && img->entry >= s->vmaddr &&
++			    img->entry - s->vmaddr < s->filesize &&
++			    ((s->initprot & 4) || raw_hib_metadata(img, s)))
 +				return 0;
 +		}
 +	}
@@ -112,7 +140,7 @@
  }
  
  /* Copy the segments to dst, which is where vmlow will live. */
-@@ -162,6 +180,7 @@
+@@ -162,6 +208,7 @@
  	return 0;
  }
  
@@ -120,7 +148,7 @@
  static inline u64_t sign(u64_t v, unsigned key, u64_t disc)
  {
  	switch (key) {
-@@ -220,6 +239,7 @@
+@@ -220,6 +267,7 @@
  	}
  	return (int)n;
  }
@@ -128,7 +156,7 @@
  
  int macho_va_to_loaded(const struct xnu_image *img, u64_t unslid, u64_t len, u64_t *out_va)
  {
-@@ -272,7 +292,9 @@
+@@ -272,7 +320,9 @@
  	if (!mh_vm || !macho_va_to_loaded(img, mh_vm, sizeof(struct mh64), &mh_va))
  		return -ENOEXEC;
  	*mh_unslid = mh_vm;
