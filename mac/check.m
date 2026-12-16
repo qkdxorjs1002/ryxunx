@@ -9,6 +9,13 @@ static int desktop(void)
     BOOL finder = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.finder"].count > 0;
     BOOL dock = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"].count > 0;
     BOOL windowServer = NSScreen.screens.count > 0;
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
+    if (mode) {
+        printf("RX_MAC panel width=%zu height=%zu hz=%.3f\n",
+               CGDisplayModeGetPixelWidth(mode), CGDisplayModeGetPixelHeight(mode),
+               CGDisplayModeGetRefreshRate(mode));
+        CGDisplayModeRelease(mode);
+    }
     NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(32, 64, 480, 140)
                        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
     w.title = @"ryxunx  ·  Tahoe UI test";
@@ -78,7 +85,10 @@ int main(int argc, char **argv)
         if (argc != 2) return 2;
         struct utsname info;
         if (uname(&info)) return 1;
-        printf("RX_MAC OS=%s arch=%s\n", info.release, info.machine);
+        NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
+        printf("RX_MAC macOS=%ld.%ld.%ld Darwin=%s arch=%s\n",
+               (long)version.majorVersion, (long)version.minorVersion,
+               (long)version.patchVersion, info.release, info.machine);
         if (!strcmp(argv[1], "desktop")) return desktop();
         if (!strcmp(argv[1], "metal")) return metal();
         return 2;

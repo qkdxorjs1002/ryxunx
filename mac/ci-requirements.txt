@@ -1,0 +1,4 @@
+# Intel builds use wheels only, in a disposable runner-local virtual environment.
+cmake==3.31.6 --hash=sha256:da9d4fd9abd571fd016ddb27da0428b10277010b23bb21e3678f8b9e96e1686e
+ninja==1.13.0 --hash=sha256:fa2a8bfc62e31b08f83127d1613d10821775a0eb334197154c4d6067b7068ff1
+uv==0.9.18 --hash=sha256:d91abfd2649987996e3778729140c305ef0f6ff5909f55aac35c3c372544a24f

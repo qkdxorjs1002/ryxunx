@@ -9,6 +9,7 @@ on:
       - 'mac/test.sh'
       - 'mac/graphics.sh'
       - 'mac/load-graphics.m'
+      - 'mac/ci-requirements.txt'
       - 'host/venus-intel.patch'
       - 'sources.env'
       - '.github/workflows/tahoe.yml'
@@ -42,12 +43,16 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify Intel toolchain
+        timeout-minutes: 5
         run: |
           test "$(uname -m)" = x86_64
           cargo --version
-          command -v ninja || brew install ninja
-          command -v cmake || brew install cmake
-          command -v uv || brew install uv
-          command -v glslangValidator || brew install glslang
-      - name: Load the private build without installing it
+          python3 -m venv "$RUNNER_TEMP/graphics-tools"
+          source "$RUNNER_TEMP/graphics-tools/bin/activate"
+          bash mac/ci.sh Toolchain python -m pip install --only-binary=:all: --require-hashes -r mac/ci-requirements.txt
+          cmake --version
+          ninja --version
+          uv --version
+          echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
+      - name: Load the local bundle without installing it
         run: bash mac/ci.sh MetalBundle bash mac/graphics.sh
