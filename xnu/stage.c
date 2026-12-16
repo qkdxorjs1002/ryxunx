@@ -26,6 +26,8 @@ static int __init stage_init(void)
     err = fki_image_reserve(img.vmhigh - img.vmlow, &storage);
     if (!err) {
         err = macho_copy(&img, storage.va);
+        if (!err)
+            err = fki_image_publish(&storage, img.vmlow);
         if (err)
             fki_image_release(&storage);
         else {

@@ -18,7 +18,7 @@ cp "$(command -v busybox)" "$stage/bin/busybox"
 if readelf -l "$stage/bin/busybox" | grep -q INTERP; then echo "Need busybox-static" >&2; exit 1; fi
 cp vm/init "$stage/init"
 chmod 755 "$stage/init"
-cp "$OUT"/modules/{fki,rx_test,rx_pm_test}.ko "$stage/"
+cp "$OUT"/modules/{fki,rx_test,rx_pm_test,rx_machine_test}.ko "$stage/"
 cp "$OUT/xnu-ko/rx_stage.ko" "$stage/"
 if [[ -n ${XNU_IMAGE:-} ]]; then
     "$OUT/inspect-xnu" "$XNU_IMAGE"

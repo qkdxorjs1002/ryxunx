@@ -80,6 +80,18 @@ for i in 1 2; do
         echo 'RX PASS Intel Mach-O staged, not executed'
         echo 'ryxunx   /   Intel kernel collection staged   /   execution pending' > /dev/tty1
     fi
+    echo 'ryxunx   /   Validating x86 CPU handoff and read-only pages' > /dev/tty1
+    insmod /rx_machine_test.ko
+    pages=$(cat /sys/module/rx_machine_test/parameters/pages)
+    visits=$(cat /sys/module/rx_machine_test/parameters/switches)
+    if test -f /lib/firmware/ryxunx/kernel; then
+        test "$pages" -gt 16
+    else
+        test "$pages" -eq 16
+    fi
+    test "$visits" -eq "$((2*pages))"
+    echo "RX PASS FKI separate-space pages=$pages switches=$visits"
+    rmmod rx_machine_test
     test -e /dev/xnu-chan0
     test -e /dev/xnu-chan1
     test -e /dev/xnu-hostcall

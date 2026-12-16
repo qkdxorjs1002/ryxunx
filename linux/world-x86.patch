@@ -1,0 +1,140 @@
+--- a/world.S
++++ b/world.S
+@@ -16,10 +16,14 @@
+  * resume path saves its context below the interrupted rsp, so it nests like a stack.
+  */
+ #include <linux/linkage.h>
++#include <asm/nospec-branch.h>
++#include <asm/unwind_hints.h>
+ 
+ 	.text
+ 
+-SYM_FUNC_START(m0_world_enter)
++SYM_CODE_START(m0_world_enter)
++	UNWIND_HINT_FUNC
++	endbr64
+ 	pushq	%rbx
+ 	pushq	%rbp
+ 	pushq	%r12
+@@ -30,6 +34,7 @@
+ 	movq	%rdi, %r14
+ 	.globl	m0_enter_restart
+ m0_enter_restart:
++	endbr64
+ 	lidt	0x90(%r14)
+ 	leaq	0x1000(%r14), %rax
+ 	andb	$0xfd, 0x45(%rax)	/* foreign TSS available again, or a restarted ltr faults */
+@@ -37,18 +42,21 @@
+ 	movl	$0x40, %eax
+ 	ltr	%ax
+ 	movq	0x18(%r14), %rsp
++	UNWIND_HINT_END_OF_STACK
+ 	movq	0x10(%r14), %rax
+ 	movq	%rax, %cr3
+ 	.globl	m0_enter_after_cr3
+ m0_enter_after_cr3:
++	endbr64
+ 	movq	%r14, %rdi
+-	call	m0_foreign_main
++#include "rx_foreign.inc"
+ 	movq	%rax, 0x28(%r14)
+-	jmp	m0_leave
+-SYM_FUNC_END(m0_world_enter)
++	/* Normal exit and exception exit rejoin here. */
+ 
+ /* r14 = ctl; foreign world or a restart. Does not return to its caller: it returns from m0_world_enter. */
+-SYM_CODE_START(m0_leave)
++SYM_INNER_LABEL(m0_leave, SYM_L_GLOBAL)
++	UNWIND_HINT_END_OF_STACK
++	endbr64
+ 	movq	0x08(%r14), %rax
+ 	movq	%rax, %cr3
+ 	lgdt	0xa0(%r14)		/* the read-only alias cannot take ltr's busy-bit write */
+@@ -60,7 +68,10 @@
+ 	lidt	0x70(%r14)
+ 	.globl	m0_leave_end
+ m0_leave_end:
++	endbr64
+ 	movq	0x00(%r14), %rsp
++	/* Six nonvolatile registers and the return address on the Linux stack. */
++	UNWIND_HINT sp_reg=ORC_REG_SP sp_offset=56 type=UNWIND_HINT_TYPE_CALL
+ 	movq	0x28(%r14), %rax
+ 	popq	%r15
+ 	popq	%r14
+@@ -68,14 +79,13 @@
+ 	popq	%r12
+ 	popq	%rbp
+ 	popq	%rbx
+-	ret
+-SYM_CODE_END(m0_leave)
+-
+-/* The foreign "kernel": rdi = ctl. Mapped RX in the foreign space. */
+-#include "rx_foreign.inc"
++	RET
++SYM_CODE_END(m0_world_enter)
++
+ 
+ /* stack on entry: [vec][err][rip][cs][rflags][rsp][ss] */
+ SYM_CODE_START_LOCAL(m0_exc_common)
++	UNWIND_HINT_END_OF_STACK
+ 	movq	%rsp, %r14
+ 	andq	$-65536, %r14
+ 	movq	0(%rsp), %rax
+@@ -98,6 +108,7 @@
+  * IST frame: 0:rcx 8:rax 16:rip 24:cs 32:rflags 40:rsp 48:ss
+  */
+ SYM_CODE_START(m0_nmi_entry)
++	UNWIND_HINT_END_OF_STACK
+ 	endbr64
+ 	pushq	%rax
+ 	subq	$16, %rsp
+@@ -154,11 +165,13 @@
+ 	leaq	m0_nmi_resume(%rip), %rax
+ 	pushq	%rax
+ 	cld
+-	jmpq	*0xb8(%r14)
++	movq	0xb8(%r14), %rax
++	JMP_NOSPEC rax
+ SYM_CODE_END(m0_nmi_entry)
+ 
+ /* CR3 is Linux's: a switch window. IST frame: 0:rcx 8:rax 16:rip ... after pushing rdx: 0:rdx 8:rcx 16:rax 24:rip */
+ SYM_CODE_START_LOCAL(m0_nmi_partial)
++	UNWIND_HINT_END_OF_STACK
+ 	pushq	%rdx
+ 	incq	0x50(%rax)
+ 	incq	0xd0(%rax)
+@@ -203,7 +216,8 @@
+ 	pushq	$0x10
+ 	pushq	%rdx			/* restart rip */
+ 	cld
+-	jmpq	*0xb8(%rax)
++	movq	0xb8(%rax), %rax
++	JMP_NOSPEC rax
+ 5:	incq	0xe0(%rax)		/* an NMI at an address no window covers: stop here, loudly */
+ 	ud2
+ SYM_CODE_END(m0_nmi_partial)
+@@ -213,6 +227,8 @@
+  * Switch back and pop the context. Restartable up to m0_resume_after_cr3: r14 and r15 are all it needs.
+  */
+ SYM_CODE_START(m0_nmi_resume)
++	UNWIND_HINT_END_OF_STACK
++	endbr64
+ 	/*
+ 	 * rsp = the context from the first instruction on, not a fixed foreign stack: an NMI in this window saves its own
+ 	 * context below rsp, so it can never overwrite the one still waiting to be popped. Nothing here uses the stack, and
+@@ -229,6 +245,7 @@
+ 	movq	%rax, %cr3
+ 	.globl	m0_resume_after_cr3
+ m0_resume_after_cr3:
++	endbr64
+ 	popq	%r15
+ 	popq	%r14
+ 	popq	%r13
+@@ -252,6 +269,7 @@
+ 	.set	vec, 0
+ 	.rept	256
+ 	.balign	16
++	UNWIND_HINT_END_OF_STACK
+ 	endbr64
+ 	.if (vec == 8) || ((vec >= 10) && (vec <= 14)) || (vec == 17) || (vec == 21) || (vec == 29) || (vec == 30)
+ 	.else

@@ -32,6 +32,7 @@ cp "$OVMF/OVMF_VARS_4M.fd" "$tmp/vars.fd"
 log=$OUT/guest.log
 timeout --kill-after=5 150 qemu-system-x86_64 -nodefaults -no-user-config \
     -machine "q35,accel=$ACCEL" -cpu "$cpu" -smp "sockets=1,cores=$CORES,threads=$THREADS" -m "$RAM" \
+    -smbios type=1,product=ryxunx-fki-test \
     -global ICH9-LPC.disable_s3=0 -acpitable "file=$OUT/battery.aml" \
     -drive "if=pflash,format=raw,readonly=on,file=$OVMF/OVMF_CODE_4M.fd" \
     -drive "if=pflash,format=raw,file=$tmp/vars.fd" \
@@ -52,6 +53,7 @@ grep -Fqx 'RX PASS touch=direct-press-release' "$log"
 grep -Fqx 'RX END OK' "$log"
 [[ $(grep -c '^RX PASS fki ' "$log") == 2 ]]
 grep -Fqx 'RX PASS reload' "$log"
+[[ $(grep -c '^RX PASS FKI separate-space' "$log") == 2 ]]
 grep -Fqx 'RX PASS guest-s3-resume' "$log"
 grep -Fqx 'RX PASS post-resume display+input' "$log"
 if [[ -n ${XNU_IMAGE:-} ]]; then

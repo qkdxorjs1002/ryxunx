@@ -2,6 +2,8 @@
 obj-m += fki.o
 obj-m += rx_test.o
 obj-m += rx_pm_test.o
+obj-m += rx_machine_test.o
+rx_machine_test-y := rx_machine.o world.o
 fki-y := fki_common.o fki_hostcall.o fki_chan.o fki_x86_64.o fki_power.o fki_image.o
 # page_to_phys() is declared by asm/io.h on x86.
 CFLAGS_fki_hostcall.o += -include linux/io.h
