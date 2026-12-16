@@ -52,7 +52,16 @@ xcodebuild -project libdispatch/libdispatch.xcodeproj -target libfirehose_kernel
     DSTROOT="$work/firehose" install
 ditto firehose/usr/local "$sdk/usr/local"
 test -s "$sdk/usr/local/lib/kernel/libfirehose_kernel.a"
-make -C src -j"$JOBS" "${args[@]}"
+# The public SDK omits some Apple-internal search paths. Only pass paths
+# present in this SDK. A required header that is absent still fails the build.
+private="$sdk/System/Library/Frameworks/Kernel.framework/Versions/A/PrivateHeaders"
+sdkflags=
+platformflags=
+for dir in "$sdk/usr/local/include/kernel" "$sdk/usr/local/include/iBoot" "$private/AppleFeatures"; do
+    if [[ -d $dir ]]; then sdkflags="$sdkflags -I$dir"; fi
+done
+if [[ -d $private/platform ]]; then platformflags="-I$private/platform"; fi
+make -C src -j"$JOBS" "${args[@]}" INCFLAGS_SDK="$sdkflags" INCFLAGS_PLATFORM="$platformflags"
 kernel="$work/src/BUILD/obj/DEVELOPMENT_X86_64/kernel.development"
 if [[ ! -f $kernel ]]; then
     kernel=$(find "$work/src/BUILD" -type f -name kernel.development -print -quit)
