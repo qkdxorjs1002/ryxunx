@@ -111,6 +111,9 @@ for i in 1 2; do
     test "$(cat /sys/module/rx_machine_test/parameters/last_usable)" = 131038
     echo "RX PASS FKI platform clock battery=75% NVMe-GPT"
     echo "RX PASS FKI separate-space pages=$pages switches=$visits"
+    export HOME=/run PYTHONHOME=/usr PYTHONDONTWRITEBYTECODE=1
+    bundle=$(/bin/python3 -S /opt/ryxunx/tools/collect.py --local-only --output /run/diagnostics)
+    /bin/python3 -S /opt/ryxunx/diag-check.py "$bundle"
     rmmod rx_machine_test
     test -e /dev/xnu-chan0
     test -e /dev/xnu-chan1

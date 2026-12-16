@@ -229,6 +229,8 @@ def linux(host, logs, root=Path("/"), run=command):
         record = log_record(label,status,data)
         if boot == "0" and record["status"] != "ok":
             status,data=run(["dmesg","--color=never"])
+            if status == "unavailable":
+                status,data=run(["dmesg"])
             if status == "ok":
                 record=log_record("dmesg-current",status,data)
         logs.append(record)

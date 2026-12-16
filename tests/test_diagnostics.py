@@ -1,0 +1,243 @@
+# SPDX-License-Identifier: GPL-2.0-only
+import contextlib
+from datetime import datetime
+import io
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
+import collect as c
+from events import classify
+
+CANARIES = ["TEST_PRIVATE_NAME", "8A:09:C4:04:01:B1", "192.0.2.8", "SecretSSID", "TOKEN_PRIVATE",
+            "3bd2de50-374c-49ed-bcf5-1fd81c2c2139", "0xffff12345678abff", "sëcret@invalid.example"]
+PRIVATE = " ".join(CANARIES)
+
+
+def no_tools(*args, **kwargs):
+    return "tool-missing", ""
+
+
+def check_clear(test, output):
+    for private in CANARIES:
+        test.assertNotIn(private.casefold(), output.casefold())
+
+
+class TestReport(unittest.TestCase):
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.base = Path(td.name)
+
+    def add(self, name, text):
+        p = self.base/name
+        p.parent.mkdir(exist_ok=True, parents=True)
+        p.write_text(text+"\n",encoding="utf8")
+        return p
+
+    def test_linux_mixed(self):
+        for name, text in {
+            "sys/class/dmi/id/product_name":"ryxunx-fki-test",
+            "sys/class/dmi/id/product_serial":PRIVATE,
+            "proc/cpuinfo":"GenuineIntel\n"+PRIVATE,
+            "sys/class/drm/card0-HDMI-A-1/status":"connected",
+            "sys/class/drm/card0-HDMI-A-1/modes":"1920x1080\n2560x1600\n"+PRIVATE,
+            "sys/class/drm/card1-SecretSSID-1/status":PRIVATE,
+            "sys/class/net/SecretSSID/type":"1",
+            "sys/class/net/SecretSSID/wireless/canary":PRIVATE,
+            "sys/class/net/SecretSSID/address":PRIVATE,
+            "sys/class/net/SecretSSID/operstate":"up",
+            "sys/class/net/SecretSSID/carrier":"1",
+            "sys/class/rfkill/rfkill2/type":"wlan",
+            "sys/class/rfkill/rfkill2/soft":"1",
+            "sys/class/input/input1/capabilities/abs":format(3<<53,"x"),
+            "sys/class/input/input1/properties":"2",
+            "sys/class/power_supply/BAT0/type":"Battery",
+            "sys/class/power_supply/BAT0/serial_number":PRIVATE,
+            "sys/class/power_supply/BAT0/status":PRIVATE,
+            "sys/class/power_supply/BAT0/capacity":"75",
+            "sys/bus/pci/devices/any/vendor":"0x1002",
+            "sys/bus/pci/devices/any/device":"0x150e",
+            "sys/power/mem_sleep":"s2idle [deep]",
+            "sys/fs/pstore/dmesg-ramoops-0":"panic(cpu 0): "+PRIVATE,
+        }.items():
+            self.add(name,text)
+        host, logs = {}, []
+        c.linux(host,logs,self.base,no_tools)
+        check_clear(self,json.dumps([host,logs],ensure_ascii=False))
+        self.assertEqual(host["screens"][0]["advertised_modes"],["1920x1080","2560x1600"])
+        self.assertEqual(host["touch"]["direct"],1)
+        self.assertEqual(host["power"]["sleep_selected"],"deep")
+        self.assertEqual(host["power"]["supplies"][0]["capacity"],75)
+        self.assertIsNone(host["power"]["supplies"][0]["status"])
+        self.assertEqual(host["net"][0]["kind"],"wifi")
+        self.assertEqual(host["radio"][0]["soft_block"],1)
+        self.assertEqual(host["pci"][0]["kind"],"gpu")
+        self.assertIn("kernel.panic", logs[-1]["counts"])
+        self.assertEqual(logs[1]["status"],"tool-missing")
+
+    def test_missing_device_and_permissions(self):
+        host,logs={},[]
+        c.linux(host,logs,self.base,no_tools)
+        self.assertEqual(host["power"]["supplies"],[])
+        self.assertEqual(host["screens"],[])
+        self.assertEqual(c.from_file(self.base/"missing","manual")["status"],"missing")
+        p=self.add("protected.log",PRIVATE)
+        with patch.object(c.os,"open",side_effect=PermissionError(PRIVATE)):
+            row=c.from_file(p,"manual")
+        self.assertEqual(row["status"],"permission-denied")
+        check_clear(self,str(row))
+
+    def test_busybox_journal_fallback(self):
+        def run(args,**kwargs):
+            if args==["dmesg"]:
+                return "ok","amdgpu ring timeout " + PRIVATE
+            return "unavailable",""
+        host,logs={},[]
+        c.linux(host,logs,self.base,run)
+        self.assertEqual(logs[0]["source"],"dmesg-current")
+        self.assertEqual(logs[0]["first_issue"],{"line":1,"event":"linux.gpu_error"})
+        self.assertEqual(logs[1]["status"],"unavailable")
+        check_clear(self,str(logs))
+
+    def test_win_inventory(self):
+        fake = dict(model=True, width=1600,height=2560,hz=144,capacity=135,
+                    devices=[{"key":"8086:2725","code":10,"name":PRIVATE},
+                             {"key":PRIVATE,"code":0}, {"key":"8086:2725","code":10}])
+        host={}
+        with patch.object(c,"windows_mode",return_value=None):
+            c.windows(host,lambda *a,**k:("ok", json.dumps(fake)))
+            self.assertEqual(host["wmi_scanout"]["hz"],144)
+            self.assertIsNone(host["power"]["capacity"])
+            self.assertEqual(host["devices"],[{"device":"8086:2725","kind":"wifi","config_error":10}])
+            check_clear(self,str(host))
+            c.windows(host,lambda *a,**k:("ok","not-json"))
+            self.assertEqual(host["inventory"],"malformed")
+        self.assertIsNone(c.windows_lab(lambda *a,**k:("ok","/home/../../confidential")))
+
+    def test_mac_inventory(self):
+        profiler = {"SPDisplaysDataType":[{"spdisplays_metal":"available","serial":PRIVATE,
+            "spdisplays_ndrvs":[{"_spdisplays_pixels":"2560 x 1600",
+                               "_spdisplays_resolution":"2560 x 1600 @ 144 Hz","name":PRIVATE}]}]}
+        def run(args,**kwargs):
+            return "ok", {"ps":"/sbin/launchd\n/System/WindowServer\n/Applications/Finder\n"+PRIVATE,
+                          "pmset":"Battery Power\t82%; "+PRIVATE,
+                          "system_profiler":json.dumps(profiler)}[args[0]]
+        host={}
+        c.darwin(host,[],run)
+        self.assertIn("WindowServer",host["running"])
+        self.assertNotIn("Dock",host["running"])
+        self.assertEqual(host["screens"][0]["hz"],144.0)
+        self.assertEqual(host["power"]["capacity"],82)
+        check_clear(self,str(host))
+
+    def test_failure_context(self):
+        raw = "\r\r\n".join(["Darwin Kernel Version 25.6.0 "+PRIVATE, "AppleNVMe Assert failed: "+PRIVATE,
+                "Successfully spawned WindowServer[90]", "busy timeout[0], (240s): 'AppleACPICPU'",
+                "panic(cpu 0): Unsupported CPU "+PRIVATE])
+        ev=classify(raw)
+        self.assertEqual(ev["first_issue"],{"event":"xnu.nvme_error","line":2})
+        for name in ("xnu.darwin","xnu.windowserver","xnu.acpi_timeout","kernel.panic","cpu.unsupported"):
+            self.assertIn(name, ev["counts"])
+        for name in ("test.recovery_screen","mac.finder_dock","linux.storage_error"):
+            self.assertNotIn(name,ev["counts"])
+        check_clear(self,str(ev))
+
+    def test_oversize_file(self):
+        p=self.add("noisy.log","Darwin Kernel Version 25.6.0\n"+PRIVATE*40+
+                   "\nRX PASS XNU SecureDT cpus=24 tested=24 amd-family=26\npanic: "+PRIVATE)
+        with patch.object(c,"MAX_LOG",1024):
+            ev=c.from_file(p,"manual")
+        self.assertTrue(ev["truncated"])
+        self.assertIn("xnu.darwin",ev["counts"])
+        self.assertIn("kernel.panic",ev["counts"])
+        self.assertEqual(ev["measurements"]["visited_cpus"],24)
+        check_clear(self,str(ev))
+
+    def test_regular_files_only(self):
+        p=self.add("outside.log","panic: "+PRIVATE)
+        if os.name!="nt":
+            (self.base/"alias").symlink_to(p)
+            self.assertEqual(c.from_file(self.base/"alias","manual")["status"],"not-regular")
+            os.mkfifo(self.base/"stream")
+            self.assertEqual(c.from_file(self.base/"stream","manual")["status"],"not-regular")
+        self.assertEqual(c.from_file(self.base,"manual")["status"],"not-regular")
+
+    def test_mixed_vm_logs(self):
+        self.add("boot/a-ovmf-recovery-case.log","hello, launchd\nBaseSystem environment starting.")
+        self.add("guest.log","RX PASS XNU SecureDT cpus=24 tested=24 amd-family=26\nRX END OK")
+        self.add("desktop.txt","RX_MAC desktop display=1 appkit_window=1 finder=1 dock=1")
+        self.add("metal.txt","RX_MAC metal device="+PRIVATE+" elements=4194304 wrong=0")
+        self.add("secret-other.log","panic: "+PRIVATE)
+        self.add("boot/verify.123/screen.log","RX RECOVERY PASS standalone-screen=2560x1600")
+        records = {r["source"]:r for r in c.test_logs(self.base)}
+        self.assertEqual(len(records),5)
+        self.assertEqual(records["linux-vm"]["measurements"]["visited_cpus"],24)
+        self.assertIn("test.recovery_screen",records["recovery-scanout"]["counts"])
+        self.assertIn("mac.finder_dock",records["mac-desktop-probe"]["counts"])
+        self.assertNotIn("mac.finder_dock",records["standalone-recovery"]["counts"])
+        self.assertIn("mac.metal_correct",records["mac-metal-probe"]["counts"])
+        self.assertNotIn("mac.metal_correct",records["linux-vm"]["counts"])
+        check_clear(self,str(records))
+
+    def test_archive_actual(self):
+        p=self.add("SecretSSID.log",f"RX PASS fki cpu=128-roundtrips {PRIVATE}\namdgpu timeout {PRIVATE}")
+        doc=c.report(local_only=True,extra=[p])
+        path=c.archive(doc,self.base/"private")
+        with zipfile.ZipFile(path) as z:
+            self.assertIsNone(z.testzip())
+            self.assertEqual(set(z.namelist()),{"report.json","summary.txt"})
+            for member in z.infolist():
+                self.assertEqual((member.external_attr>>16)&0o777,0o600)
+                check_clear(self,z.read(member).decode())
+            saved=json.loads(z.read("report.json"))
+            self.assertEqual(saved["schema"],1)
+            if sys.platform=="darwin":
+                self.assertEqual(saved["system"]["system"],"macOS")
+                self.assertIn("launchd",saved["system"]["running"])
+                self.assertIn("screen_query",saved["system"])
+                if os.environ.get("GITHUB_ACTIONS")=="true":
+                    self.assertIn("WindowServer",saved["system"]["running"])
+                    print("::notice title=Diagnostics::local archive verified for launchd and WindowServer")
+            self.assertIn("linux.gpu_error",saved["evidence"][-1]["counts"])
+            check_clear(self,json.dumps(saved,ensure_ascii=False))
+        if os.name!="nt":
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode),0o600)
+            self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode),0o700)
+        print("RX PASS local diagnostics",saved["system"]["system"],"CRC permission redaction")
+
+    def test_exclusive_and_rollback(self):
+        doc=c.report(local_only=True)
+        with self.assertRaises(ValueError):
+            c.archive(doc,c.ROOT)
+        with patch.object(c,"datetime") as clock, patch.object(c.secrets,"token_hex",return_value="constant"):
+            clock.now.return_value=datetime(2026,1,1)
+            p=c.archive(doc,self.base)
+            data=p.read_bytes()
+            with self.assertRaises(FileExistsError):
+                c.archive(doc,self.base)
+            self.assertEqual(p.read_bytes(),data)
+        with patch.object(zipfile.ZipFile,"writestr",side_effect=OSError("full")):
+            with self.assertRaises(OSError):
+                c.archive(doc,self.base/"full")
+        self.assertEqual(list((self.base/"full").iterdir()),[])
+
+    def test_preview_writes_nothing(self):
+        dest=self.base/"none"
+        args=["collect.py","--local-only","--preview","--output",str(dest)]
+        buf=io.StringIO()
+        with patch.object(sys,"argv",args),contextlib.redirect_stdout(buf):
+            c.main()
+        self.assertEqual(json.loads(buf.getvalue())["schema"],1)
+        self.assertFalse(dest.exists())
+
+
+if __name__=="__main__":
+    unittest.main()

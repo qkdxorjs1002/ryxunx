@@ -57,6 +57,7 @@ grep -Fqx 'RX PASS rejected-corrupt-platform' "$log"
 [[ $(grep -c '^RX PASS FKI separate-space' "$log") == 2 ]]
 [[ $(grep -c '^RX PASS XNU SecureDT cpus=' "$log") == 2 ]]
 [[ $(grep -c '^RX PASS FKI platform clock' "$log") == 2 ]]
+[[ $(grep -c '^RX PASS diagnostics zip=2 mode=0600' "$log") == 2 ]]
 grep -Fqx 'RX PASS guest-s3-resume' "$log"
 grep -Fqx 'RX PASS post-resume display+input' "$log"
 if [[ -n ${XNU_IMAGE:-} ]]; then

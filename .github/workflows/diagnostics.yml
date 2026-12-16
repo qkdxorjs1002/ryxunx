@@ -1,0 +1,26 @@
+name: Local diagnostics checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/collect.py'
+      - 'tools/events.py'
+      - 'tests/test_diagnostics.py'
+      - '.github/workflows/diagnostics.yml'
+permissions:
+  contents: read
+jobs:
+  intel:
+    name: Tahoe archive and redaction checks
+    runs-on: macos-26-intel
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Collect into a temporary directory and inspect the archive locally
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 26
+          bash mac/ci.sh Diagnostics python3 tests/test_diagnostics.py -v

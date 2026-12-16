@@ -15,6 +15,7 @@ RULES = {
     "linux.fki_cpu": r"^RX PASS FKI separate-space pages=",
     "linux.pe": r"^RX PASS XNU SecureDT cpus=",
     "linux.pe_integrity_test": r"^RX PASS rejected-corrupt-platform",
+    "linux.diagnostics": r"^RX PASS diagnostics zip=2 mode=0600",
     "linux.link": r"^RX PASS lan=dhcp-e1000e",
     "linux.wifi_sim": r"^RX PASS wifi=hwsim-associated",
     "linux.ble_sim": r"^RX PASS ble=virtual-le-advertisement-received",

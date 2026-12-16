@@ -46,6 +46,7 @@ done
 ldd "$stage/ryxunx-vt" "$stage/bin/"{iw,hostapd,btvirt,btmgmt} | awk '$2 == "=>" && $3 ~ /^\// {print $3}' | sort -u > "$stage/libraries"
 while read -r path; do cp -L "$path" "$stage/lib/"; done < "$stage/libraries"
 rm "$stage/libraries"
+bash vm/diagnostics.sh "$stage"
 for tool in pattern input touch; do
     cc -std=gnu11 -O2 -Wall -Wextra -Werror -static "vm/$tool.c" -o "$stage/$tool"
 done
