@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 obj-m += fki.o
 obj-m += rx_test.o
-fki-y := fki_common.o fki_hostcall.o fki_chan.o fki_x86_64.o
+obj-m += rx_pm_test.o
+fki-y := fki_common.o fki_hostcall.o fki_chan.o fki_x86_64.o fki_power.o
 # page_to_phys() is declared by asm/io.h on x86.
 CFLAGS_fki_hostcall.o += -include linux/io.h

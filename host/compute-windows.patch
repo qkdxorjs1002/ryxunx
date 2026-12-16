@@ -1,0 +1,36 @@
+--- a/compute.c
++++ b/compute.c
+@@ -1,7 +1,8 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ #define VK_NO_PROTOTYPES
+ #include <vulkan/vulkan.h>
+-#include <dlfcn.h>
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -39,10 +40,9 @@
+ /* The Vulkan entry points: from the loader (Linux) or straight from a driver (VT_ICD=path: the hosted macOS has no loader) */
+ static PFN_vkGetInstanceProcAddr gipa;
+ static void load_global(void) {
+-  const char *icd = getenv("VT_ICD");
+-  void *h = dlopen(icd ? icd : "libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+-  if (!h) { printf("FAIL dlopen %s: %s\n", icd ? icd : "libvulkan.so.1", dlerror()); exit(1); }
+-  gipa = (PFN_vkGetInstanceProcAddr)dlsym(h, icd ? "vk_icdGetInstanceProcAddr" : "vkGetInstanceProcAddr");
++  HMODULE h = LoadLibraryExW(L"vulkan-1.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
++  if (!h) { fprintf(stderr, "No Vulkan loader in System32\n"); exit(1); }
++  gipa = (PFN_vkGetInstanceProcAddr)GetProcAddress(h, "vkGetInstanceProcAddr");
+   if (!gipa) { printf("FAIL no GetInstanceProcAddr\n"); exit(1); }
+   vkCreateInstance = (PFN_vkCreateInstance)gipa(NULL, "vkCreateInstance");
+ }
+@@ -95,6 +95,9 @@
+   for(uint32_t i=n;i-->0;){ vkGetPhysicalDeviceProperties(pds[i],&pp); if(pp.deviceType!=VK_PHYSICAL_DEVICE_TYPE_CPU) pick=i; }
+   if(getenv("VT_DEVICE")) pick=(uint32_t)atoi(getenv("VT_DEVICE"))%n;
+   pd=pds[pick]; vkGetPhysicalDeviceProperties(pd,&pp); printf("device: %s\n",pp.deviceName);
++  if (pp.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU || pp.vendorID != 0x1002 || pp.deviceID != 0x150e) {
++    fprintf(stderr, "Expected the 1002:150e hardware adapter.\n"); return 1;
++  }
+   float pr=1; VkDeviceQueueCreateInfo qc={VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,0,0,0,1,&pr};
+   VkDeviceCreateInfo dc={VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,0,0,1,&qc};
+   VkDevice dev; CK(vkCreateDevice(pd,&dc,0,&dev)); VkQueue q; vkGetDeviceQueue(dev,0,0,&q);

@@ -18,7 +18,8 @@ cp "$(command -v busybox)" "$stage/bin/busybox"
 if readelf -l "$stage/bin/busybox" | grep -q INTERP; then echo "Need busybox-static" >&2; exit 1; fi
 cp vm/init "$stage/init"
 chmod 755 "$stage/init"
-cp "$OUT"/modules/{fki,rx_test}.ko "$stage/"
+cp "$OUT"/modules/{fki,rx_test,rx_pm_test}.ko "$stage/"
+iasl -p "$OUT/battery" vm/battery.asl
 cp "$OUT/ryxunx-vt" "$stage/"
 mkdir -p "$stage/lib64" "$stage/lib"
 cp -L /lib64/ld-linux-x86-64.so.2 "$stage/lib64/"
@@ -43,8 +44,8 @@ printf 01234567 >"$stage/fixture"
 cc -std=gnu11 -O2 -Wall -Wextra -Werror -static vm/service.c -o "$stage/service"
 cc -std=gnu11 -O2 -Wall -Wextra -Werror -static host/panel_test.c -o "$stage/panel-test" $(pkg-config --cflags --libs --static libdrm)
 # Resolve against the guest kernel, never WSL's running kernel.
-for driver in nvme e1000e xhci_pci usbhid hid_generic evdev uinput virtio_gpu mac80211_hwsim \
-              algif_hash algif_skcipher cmac ecb aes_generic hci_vhci; do
+for driver in nvme e1000e xhci_pci usbhid hid_generic evdev uinput virtio_gpu bochs mac80211_hwsim \
+              algif_hash algif_skcipher cmac ecb aes_generic hci_vhci ac battery; do
     modprobe -d "$ROOT" -S "$KVER" --ignore-install --show-depends "$driver"
 done | awk '$1 == "insmod" && !seen[$2]++ {print $2}' > "$stage/order"
 : > "$stage/drivers"

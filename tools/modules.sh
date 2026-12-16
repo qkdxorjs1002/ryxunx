@@ -13,6 +13,6 @@ mod=$(cd "$OUT/modules" && pwd)
 for file in fki.h fki_internal.h fki_common.c fki_hostcall.c fki_chan.c; do
     cp "upstream/fki-ko/$file" "$mod/$file"
 done
-cp linux/Kbuild linux/*.c "$mod/"
+cp linux/Kbuild linux/*.c linux/*.h "$mod/"
 make -s -C "$KDIR" M="$mod" -j"${JOBS:-4}" modules
 modinfo -F vermagic "$mod/fki.ko"

@@ -13,6 +13,7 @@
 #include <asm/io.h>
 #include "fki.h"
 #include "fki_internal.h"
+#include "fki_power.h"
 
 #if !defined(CONFIG_X86_64) || PAGE_SHIFT != 12
 #error "ryxunx requires x86-64 with 4 KiB pages"
@@ -181,13 +182,14 @@ int fki_arch_init(void)
 	}
 	pr_info("ryxunx: FKI x86_64 v%d, %d CPUs, 4K pages\n",
 		FKI_VERSION, fki_num_cpus());
-	return 0;
+	return rx_pm_start();
 }
 
 static void drain_kicks(void *unused) { }
 
 void fki_arch_exit(void)
 {
+	rx_pm_stop();
 	if (WARN_ON_ONCE(live.va)) {
 		struct fki_region r = live;
 

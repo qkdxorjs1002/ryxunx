@@ -12,6 +12,11 @@ case ${PANEL:=landscape} in
     *) echo 'PANEL must be landscape or portrait' >&2; exit 1 ;;
 esac
 export PANEL
+case ${VIDEO:=bochs} in
+    bochs) video=VGA,vgamem_mb=32,edid=on,romfile= ;;
+    virtio) video=virtio-gpu-pci ;;
+    *) echo 'VIDEO must be bochs or virtio' >&2; exit 1 ;;
+esac
 case $ACCEL in
   kvm) cpu=host
        [[ -w /dev/kvm ]] || { echo 'Need /dev/kvm access or explicitly set ACCEL=tcg' >&2; exit 1; }
@@ -27,12 +32,13 @@ cp "$OVMF/OVMF_VARS_4M.fd" "$tmp/vars.fd"
 log=$OUT/guest.log
 timeout --kill-after=5 150 qemu-system-x86_64 -nodefaults -no-user-config \
     -machine "q35,accel=$ACCEL" -cpu "$cpu" -smp "sockets=1,cores=$CORES,threads=$THREADS" -m "$RAM" \
+    -global ICH9-LPC.disable_s3=0 -acpitable "file=$OUT/battery.aml" \
     -drive "if=pflash,format=raw,readonly=on,file=$OVMF/OVMF_CODE_4M.fd" \
     -drive "if=pflash,format=raw,file=$tmp/vars.fd" \
     -L "$ROOT/usr/share/qemu" -name 'ryxunx | x86_64 | GPD validation' \
     -display gtk,zoom-to-fit=on -serial stdio -monitor none -no-reboot \
     -qmp "unix:$tmp/monitor,server=on,wait=off" \
-    -device virtio-gpu-pci,xres=2560,yres=1600 -device qemu-xhci,id=usb \
+    -device "$video,xres=2560,yres=1600" -device qemu-xhci,id=usb \
     -device usb-kbd,bus=usb.0 -device usb-tablet,bus=usb.0 \
     -drive "if=none,format=raw,id=nv,file=$tmp/disk.raw" -device nvme,drive=nv,serial=RYXUNX-TEST \
     -netdev user,id=lan,restrict=on -device e1000e,netdev=lan,romfile= \
@@ -46,6 +52,8 @@ grep -Fqx 'RX PASS touch=direct-press-release' "$log"
 grep -Fqx 'RX END OK' "$log"
 [[ $(grep -c '^RX PASS fki ' "$log") == 2 ]]
 grep -Fqx 'RX PASS reload' "$log"
+grep -Fqx 'RX PASS guest-s3-resume' "$log"
+grep -Fqx 'RX PASS post-resume display+input' "$log"
 grep -Fqx 'RX PASS lan=dhcp-e1000e' "$log"
 grep -Fqx 'RX PASS wifi=hwsim-associated' "$log"
 grep -Fqx 'RX PASS ble=virtual-le-advertisement-received' "$log"

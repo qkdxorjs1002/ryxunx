@@ -1,0 +1,31 @@
+name: Tahoe Intel
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'mac/**'
+      - 'host/venus-intel.patch'
+      - 'sources.env'
+      - '.github/workflows/tahoe.yml'
+permissions:
+  contents: read
+jobs:
+  mac:
+    name: Intel Tahoe app and graphics
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check Intel machine and macOS
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 26
+          echo "::notice title=Platform::$(sw_vers -productVersion) $(uname -m) $(xcrun --sdk macosx --show-sdk-version)"
+      - name: Run AppKit and probe Metal on the runner
+        run: bash mac/test.sh --probe
+      - name: Compile the x86_64 Metal plugin
+        if: ${{ !cancelled() }}
+        run: bash mac/graphics.sh --compile

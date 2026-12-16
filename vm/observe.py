@@ -58,24 +58,48 @@ class Monitor:
                 raise RuntimeError("unexpected scanout dimensions or pixel values")
             time.sleep(0.1)
         print("RX PASS scanout=2560x1600 pixels=6", flush=True)
-        events = [{"type": "abs", "data": {"axis": axis, "value": value}}
-                  for axis, value in [("x", 23000), ("y", 10000)]]
-        self.run("input-send-event", events=events)
-        self.run("input-send-event", events=[{"type":"key", "data":{"down":down,
-                 "key":{"type":"qcode","data":"a"}}} for down in (True,False)])
+        # Evdev suppresses unchanged ABS values. Exercise a motion on every
+        # run, including when the USB controller retained its last sample.
+        for x, y in ((4000, 5000), (23000, 10000)):
+            events = [{"type": "abs", "data": {"axis": axis, "value": value}}
+                      for axis, value in [("x", x), ("y", y)]]
+            self.run("input-send-event", events=events)
+        for down in (True, False):
+            self.run("input-send-event", events=[{"type":"key", "data":{"down":down,
+                     "key":{"type":"qcode","data":"a"}}}])
+
+    def wake(self):
+        deadline = time.monotonic() + 20
+        while self.run("query-status")["status"] != "suspended":
+            if time.monotonic() > deadline:
+                self.run("quit")
+                raise RuntimeError("guest did not enter S3")
+            time.sleep(0.05)
+        self.run("system_wakeup")
+        print("RX PASS QMP observed suspended, requested wake", flush=True)
 
 
 def main():
     folder = Path(sys.argv[1]).resolve()
     tested = False
+    failed = False
+    monitor = None
     for line in sys.stdin.buffer:
         sys.stdout.buffer.write(line)
         sys.stdout.buffer.flush()
         if b"RX CHECK scanout" in line:
-            Monitor(folder).exercise()
-            tested = True
-    if not tested:
-        raise SystemExit("No visual test marker from guest")
+            if monitor is None:
+                monitor = Monitor(folder)
+            try:
+                monitor.exercise()
+                tested = True
+            except (OSError, RuntimeError) as exc:
+                print("RX FAIL scanout:", exc, flush=True)
+                failed = True
+        if b"RX CHECK guest-s3" in line:
+            monitor.wake()
+    if failed or not tested:
+        raise SystemExit("Visual verification incomplete")
 
 
 if __name__ == "__main__":
