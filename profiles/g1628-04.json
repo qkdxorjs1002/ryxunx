@@ -1,0 +1,52 @@
+{
+  "system": {
+    "vendor": "GPD",
+    "model": "G1628-04",
+    "architecture": "x86_64",
+    "cpu": "AMD Ryzen AI 9 HX 370",
+    "cores": 12,
+    "threads": 24
+  },
+  "panel": {
+    "monitor": "HSX0324",
+    "native": [
+      1600,
+      2560
+    ],
+    "desktop": [
+      2560,
+      1600
+    ],
+    "refresh_hz": 144,
+    "displayid_timings": [
+      {"clock_khz": 704990, "htotal": 1820, "vtotal": 2690},
+      {"clock_khz": 704990, "htotal": 1820, "vtotal": 6456}
+    ],
+    "other_hz": [
+      60
+    ],
+    "orientation": "right side up",
+    "touch": "NVTK0603"
+  },
+  "pci": {
+    "1002:150e": "amdgpu",
+    "8086:2725": "iwlwifi",
+    "10ec:8125": "r8169",
+    "15b7:5045": "nvme",
+    "1022:151a": "xhci_hcd",
+    "1022:151b": "xhci_hcd",
+    "1022:151e": "xhci_hcd",
+    "1022:151f": "xhci_hcd",
+    "1022:151c": "thunderbolt",
+    "1022:151d": "thunderbolt"
+  },
+  "usb": {
+    "8087:0032": "btusb",
+    "258a:000c": "usbhid"
+  },
+  "acpi": {
+    "PNP0C0A": "battery",
+    "ACPI0003": "ac",
+    "NVTK0603": "i2c_hid_acpi"
+  }
+}

@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export OUT=${OUT:-$PWD/build}
+export KVER=${KVER:-$(uname -r)}
+export ROOT=${ROOT:-/}
+export KDIR=${KDIR:-$ROOT/lib/modules/$KVER/build}
+bash tools/modules.sh
+bash tools/display.sh
+[[ $(modinfo -F vermagic "$OUT/modules/fki.ko") == "$KVER "* ]] || { echo "Kernel ABI mismatch" >&2; exit 1; }
+mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
+stage=$(mktemp -d "$OUT/stage.XXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+mkdir -p "$stage"/{bin,sbin,dev,proc,sys,tmp,drivers.d,run}
+cp "$(command -v busybox)" "$stage/bin/busybox"
+if readelf -l "$stage/bin/busybox" | grep -q INTERP; then echo "Need busybox-static" >&2; exit 1; fi
+cp vm/init "$stage/init"
+chmod 755 "$stage/init"
+cp "$OUT"/modules/{fki,rx_test}.ko "$stage/"
+cp "$OUT/ryxunx-vt" "$stage/"
+mkdir -p "$stage/lib64" "$stage/lib"
+cp -L /lib64/ld-linux-x86-64.so.2 "$stage/lib64/"
+cp vm/radios.sh "$stage/"
+mkdir -p "$stage/lib/firmware"
+for file in regulatory.db regulatory.db.p7s; do
+    path="$ROOT/lib/firmware/$file"
+    [[ -f $path ]] || path="$path-upstream"
+    cp -L "$path" "$stage/lib/firmware/$file"
+done
+for tool in iw hostapd btvirt btmgmt; do
+    cp "$(command -v "$tool")" "$stage/bin/$tool"
+done
+# Resolve only freshly built programs and trusted distribution binaries.
+ldd "$stage/ryxunx-vt" "$stage/bin/"{iw,hostapd,btvirt,btmgmt} | awk '$2 == "=>" && $3 ~ /^\// {print $3}' | sort -u > "$stage/libraries"
+while read -r path; do cp -L "$path" "$stage/lib/"; done < "$stage/libraries"
+rm "$stage/libraries"
+for tool in pattern input touch; do
+    cc -std=gnu11 -O2 -Wall -Wextra -Werror -static "vm/$tool.c" -o "$stage/$tool"
+done
+printf 01234567 >"$stage/fixture"
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -static vm/service.c -o "$stage/service"
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -static host/panel_test.c -o "$stage/panel-test" $(pkg-config --cflags --libs --static libdrm)
+# Resolve against the guest kernel, never WSL's running kernel.
+for driver in nvme e1000e xhci_pci usbhid hid_generic evdev uinput virtio_gpu mac80211_hwsim \
+              algif_hash algif_skcipher cmac ecb aes_generic hci_vhci; do
+    modprobe -d "$ROOT" -S "$KVER" --ignore-install --show-depends "$driver"
+done | awk '$1 == "insmod" && !seen[$2]++ {print $2}' > "$stage/order"
+: > "$stage/drivers"
+while read -r path; do
+    base=${path##*/}
+    dest="/drivers.d/${base%.ko*}.ko"
+    case "$path" in
+        *.ko.xz) xz -dc "$path" ;;
+        *.ko.zst) zstd -dq -c "$path" ;;
+        *.ko.gz) gzip -dc "$path" ;;
+        *.ko) cat "$path" ;;
+        *) echo "Unknown module format $path" >&2; exit 1 ;;
+    esac > "$stage$dest"
+    echo "$dest" >> "$stage/drivers"
+done < "$stage/order"
+rm "$stage/order"
+(cd "$stage" && find . -print0 | LC_ALL=C sort -z | cpio --quiet --null -o --owner=0:0 --format=newc | gzip -1) >"$OUT/initramfs.gz.tmp"
+mv "$OUT/initramfs.gz.tmp" "$OUT/initramfs.gz"

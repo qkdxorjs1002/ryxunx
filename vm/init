@@ -1,0 +1,90 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+export PATH=/bin:/sbin
+export LD_LIBRARY_PATH=/lib
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+detach_display() {
+    for con in /sys/class/vtconsole/vtcon*; do
+        if grep -iq 'frame buffer' "$con/name"; then echo 0 > "$con/bind"; fi
+    done
+    if grep -q '^virtio_gpu ' /proc/modules; then rmmod virtio_gpu; fi
+}
+trap 'echo "RX FAIL guest exit=$?"; dmesg | tail -25; detach_display || :; poweroff -f' EXIT
+set -eu
+echo "RX BOOT $(uname -m) $(uname -r) cpus=$(nproc)"
+grep -m1 'model name' /proc/cpuinfo
+test -d /sys/firmware/efi
+while read -r module; do insmod "$module"; done </drivers
+# Device discovery is asynchronous. Bound the wait and assert actual nodes.
+timeout 12 sh -c 'until test -b /dev/nvme0n1 && test -d /sys/class/net/eth0 &&
+    test -e /dev/dri/card0 && grep -qi "usb tablet" /proc/bus/input/devices &&
+    grep -qi "usb keyboard" /proc/bus/input/devices; do sleep 0.1; done'
+test "$(blockdev --getsize64 /dev/nvme0n1)" = 67108864
+grep -i 'usb tablet' /proc/bus/input/devices
+grep -i 'usb keyboard' /proc/bus/input/devices
+echo "RX PASS uefi nvme xhci tablet keyboard drm"
+/panel-test /dev/dri/card0
+echo 'ryxunx   /   Linux x86_64   /   UEFI + NVMe + USB OK' > /dev/tty1
+echo 'Display test    2560 x 1600    /    four colour fields' > /dev/tty1
+/pattern > /run/frame
+: > /run/input
+mkfifo /run/touch-go
+/touch &
+digitizer=$!
+timeout 3 sh -c 'until test -e /run/touch-ready; do sleep 0.05; done'
+if grep -q 'video=Virtual-1:1600x2560' /proc/cmdline; then
+    shape=portrait
+    set -- --scanout 1600x2560@144 --panel right-up
+else
+    shape=landscape
+    set -- --scanout 2560x1600@144
+fi
+/ryxunx-vt --tty /dev/tty1 --card /dev/dri/card0 --connector Virtual-1 --fb /run/frame --input /run/input --fps 144 "$@" &
+presenter=$!
+echo "RX CHECK scanout"
+timeout 15 sh -c 'until /input </run/input >/dev/null 2>&1; do sleep 0.1; done'
+/input < /run/input
+exec 3>/run/touch-go
+printf x >&3
+timeout 4 sh -c 'until /input "$1" </run/input >/dev/null 2>&1; do sleep 0.1; done' sh "$shape"
+/input "$shape" < /run/input
+printf y >&3
+wait "$digitizer"
+exec 3>&-
+# Keep the calibration frame visible while the operator checks the image.
+sleep 5
+kill -TERM "$presenter"
+wait "$presenter"
+echo 'ryxunx   /   scanout and USB input verified' > /dev/tty1
+if insmod /fki.ko cpu_list=0,0; then exit 1; fi
+echo "RX PASS rejected-duplicate-cpu"
+for i in 1 2; do
+    insmod /fki.ko
+    test -e /dev/xnu-chan0
+    test -e /dev/xnu-chan1
+    test -e /dev/xnu-hostcall
+    ip link set xnu0 up
+    ip addr add 192.168.77.1/24 dev xnu0
+    /service > /run/test
+    echo 'RX PASS xnu0 ARP request and reply'
+    cat /run/test
+    cat /run/test > /dev/tty1
+    rmmod rx_test
+    rmmod fki
+    test ! -e /dev/xnu-chan1
+    test ! -d /sys/class/net/xnu0
+done
+echo "RX PASS reload"
+echo 'ryxunx   /   Testing virtual Ethernet, Wi-Fi and Bluetooth LE' >/dev/tty1
+sh -e /radios.sh
+echo 'ryxunx   /   FKI reload OK    /    Linux VM test complete' > /dev/tty1
+sleep 4
+# Stop fbcon writers before the virtio queues disappear at shutdown.
+detach_display
+trap - EXIT
+echo "RX END OK"
+poweroff -f
