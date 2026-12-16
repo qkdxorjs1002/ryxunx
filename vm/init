@@ -26,6 +26,7 @@ timeout 12 sh -c 'until test -b /dev/nvme0n1 && test -d /sys/class/net/eth0 &&
     test -e /dev/dri/card0 && grep -qi "usb tablet" /proc/bus/input/devices &&
     grep -qi "usb keyboard" /proc/bus/input/devices; do sleep 0.1; done'
 test "$(blockdev --getsize64 /dev/nvme0n1)" = 67108864
+test "$(cat /sys/class/block/nvme0n1p1/start)" = 2048
 grep -i 'usb tablet' /proc/bus/input/devices
 grep -i 'usb keyboard' /proc/bus/input/devices
 echo "RX PASS uefi nvme xhci tablet keyboard drm"
@@ -74,6 +75,16 @@ if insmod /fki.ko cpu_list=0,0; then exit 1; fi
 echo "RX PASS rejected-duplicate-cpu"
 for i in 1 2; do
     insmod /fki.ko
+    if test "$i" = 1; then
+        # Negative test on a throw-away initramfs copy of the open PE
+        # program. The separate local KC is never modified.
+        pe=/lib/firmware/ryxunx/platform
+        cp "$pe" /run/pe-original
+        printf X | dd of="$pe" bs=1 count=1 conv=notrunc 2>/dev/null
+        if insmod /rx_machine_test.ko; then exit 1; fi
+        cp /run/pe-original "$pe"
+        echo 'RX PASS rejected-corrupt-platform'
+    fi
     if test -f /lib/firmware/ryxunx/kernel; then
         insmod /rx_stage.ko
         test -d /sys/module/rx_stage
@@ -90,6 +101,15 @@ for i in 1 2; do
         test "$pages" -eq 16
     fi
     test "$visits" -eq "$((2*pages))"
+    cpus=$(cat /sys/module/rx_machine_test/parameters/platform_cpus)
+    visited=$(cat /sys/module/rx_machine_test/parameters/visited_cpus)
+    family=$(cat /sys/module/rx_machine_test/parameters/amd_family)
+    test "$cpus" -eq "$(grep -c '^processor' /proc/cpuinfo)"
+    test "$visited" -eq "$cpus"
+    echo "RX PASS XNU SecureDT cpus=$cpus tested=$visited amd-family=$family"
+    test "$(cat /sys/module/rx_machine_test/parameters/pack_percent)" = 75
+    test "$(cat /sys/module/rx_machine_test/parameters/last_usable)" = 131038
+    echo "RX PASS FKI platform clock battery=75% NVMe-GPT"
     echo "RX PASS FKI separate-space pages=$pages switches=$visits"
     rmmod rx_machine_test
     test -e /dev/xnu-chan0

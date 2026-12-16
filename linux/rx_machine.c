@@ -17,15 +17,19 @@
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
+#include <crypto/sha2.h>
 #include <asm/desc.h>
+#include <asm/nospec-branch.h>
 #include <asm/processor.h>
 #include <asm/traps.h>
+#include <asm/tsc.h>
 #include <asm/tlbflush.h>
 #include "fki.h"
 #include "fki_image.h"
 #include "m0.h"
+#include "pe_hash.h"
+#include "rx_tree.h"
 
-#define RX_CHANNEL 0xffffff0100000000UL
 #define RX_FIXTURE 0xffffff8000100000UL
 #define RX_RO (_PAGE_PRESENT | _PAGE_ACCESSED)
 #define RX_DATA (RX_RO | _PAGE_NX)
@@ -40,6 +44,7 @@ struct rx_world {
 	struct page *region;
 	struct fki_region channel;
 	struct fki_image_view image;
+	void *platform;
 	struct list_head tables;
 	u64 *root;
 	bool five;
@@ -49,6 +54,16 @@ static unsigned long pages;
 module_param(pages, ulong, 0444);
 static unsigned long switches;
 module_param(switches, ulong, 0444);
+static unsigned long platform_cpus;
+module_param(platform_cpus, ulong, 0444);
+static unsigned long visited_cpus;
+module_param(visited_cpus, ulong, 0444);
+static unsigned int amd_family;
+module_param(amd_family, uint, 0444);
+static unsigned long last_usable;
+module_param(last_usable, ulong, 0444);
+static int pack_percent = -1;
+module_param(pack_percent, int, 0444);
 
 static u64 *table_alloc(struct rx_world *w)
 {
@@ -112,6 +127,23 @@ static int build_space(struct rx_world *w)
 		if (rc)
 			return rc;
 	}
+#ifdef CONFIG_MITIGATION_RETPOLINE
+	/* The kernel's CALL_NOSPEC target runs before the guest entry. */
+	addr = (unsigned long)__x86_indirect_thunk_rax & PAGE_MASK;
+	rc = map(w, addr, __pa_symbol(__x86_indirect_thunk_rax) & PAGE_MASK, RX_RO);
+	if (rc)
+		return rc;
+#endif
+	for (i = 0; i < RX_PLATFORM_SIZE; i += PAGE_SIZE) {
+		unsigned long pfn = vmalloc_to_pfn(w->platform + i);
+
+		u64 access = i < RX_PLATFORM_TEXT ? RX_RO :
+			     i < RX_PLATFORM_TEXT + RX_PLATFORM_CONST ? RX_DATA : RX_WRITE;
+
+		rc = map(w, RX_PLATFORM + i, PFN_PHYS(pfn), access);
+		if (rc)
+			return rc;
+	}
 	rc = map(w, RX_CHANNEL, w->channel.pa, RX_WRITE);
 	if (rc)
 		return rc;
@@ -125,6 +157,40 @@ static int build_space(struct rx_world *w)
 			return rc;
 	}
 	return 0;
+}
+
+/* The guest platform is built from the pinned XNU source. The input path
+ * and digest are fixed at build time. The separate kernel collection is
+ * always data and can never be used in place of the PE program. */
+static int load_platform(struct rx_world *w)
+{
+	static const u8 expected[SHA256_DIGEST_SIZE] = RX_PE_SHA256;
+	u8 measured[SHA256_DIGEST_SIZE];
+	const void *file;
+	unsigned long bytes;
+	void *ref;
+	int rc;
+
+	BUILD_BUG_ON(RX_PE_BYTES > RX_PLATFORM_SIZE);
+	rc = fki_blob_get("ryxunx/platform", &file, &bytes, &ref);
+	if (rc)
+		return rc;
+	if (bytes != RX_PE_BYTES) {
+		rc = -EKEYREJECTED;
+		goto out;
+	}
+	w->platform = vzalloc(RX_PLATFORM_SIZE);
+	if (!w->platform) {
+		rc = -ENOMEM;
+		goto out;
+	}
+	memcpy(w->platform, file, bytes);
+	sha256(w->platform, bytes, measured);
+	if (memcmp(expected, measured, sizeof(measured)))
+		rc = -EKEYREJECTED;
+out:
+	fki_blob_put(ref);
+	return rc;
 }
 
 static void descriptor_tables(struct m0_ctl *c)
@@ -206,6 +272,78 @@ out:
 	return rc;
 }
 
+static int supply_disk(struct rx_boot_record *r)
+{
+	unsigned long cookie;
+	fki_u64 bytes;
+	long n;
+	void *file;
+
+	/* Test VM only, fixed read-only handle and bounded LBA 1 transfer.
+	 * No path or Linux address comes from the foreign side. */
+	file = fki_file_open("/dev/nvme0n1", 0, &bytes);
+	if (!file)
+		return -ENODEV;
+	cookie = fki_enter(NULL, NULL);
+	n = fki_file_rw(file, 0, r->sector, sizeof(r->sector), 512);
+	fki_leave(cookie, NULL);
+	fki_file_close(file);
+	if (n != sizeof(r->sector))
+		return -EIO;
+	r->disk_size = bytes;
+	return 0;
+}
+
+static long verify_platform(void *arg)
+{
+	struct rx_world *w = arg;
+	struct rx_boot_record *r = w->channel.va + RX_BOOT_SLOT;
+	unsigned int cpu = smp_processor_id();
+
+	BUILD_BUG_ON(RX_BOOT_SLOT + sizeof(*r) > PAGE_SIZE);
+	descriptor_tables(w->ctl);
+	w->ctl->for_cr3 = virt_to_phys(w->root);
+	memset(r, 0, sizeof(*r));
+	r->expected_cpus = fki_num_cpus();
+	r->expected_tsc = (u64)tsc_khz * 1000;
+	r->expected_abi = fki_version();
+	r->expected_image = w->image.bytes;
+	if (rx_flatten(r))
+		return -EOVERFLOW;
+	w->ctl->mode = 1;
+	if (visit(w->ctl) || r->observed_tsc != (u64)tsc_khz * 1000 ||
+	    r->observed_cpus != fki_num_cpus() || r->observed_abi != fki_version() ||
+	    r->observed_image != w->image.bytes || r->apic != cpu_data(cpu).topo.apicid ||
+	    r->family != cpu_data(cpu).x86 || r->amd != (cpu_data(cpu).x86_vendor == X86_VENDOR_AMD)) {
+		pr_err("ryxunx: platform entry failed, status=%llu vector=%llu\n",
+		       w->ctl->status, w->ctl->fault_vec);
+		return -EIO;
+	}
+	/* The guest yields before each host operation. FKI can sleep here
+	 * because visit() has restored Linux's stack, tables and interrupts. */
+	if (r->request != RX_REQUEST_POWER)
+		return -EPROTO;
+	r->ticks = fki_counter();
+	r->frequency = fki_counter_frequency();
+	if (fki_power_read(&r->power))
+		return -EIO;
+	if (visit(w->ctl) || r->request != RX_REQUEST_GPT)
+		return -EPROTO;
+	if (supply_disk(r) || visit(w->ctl) || r->request != RX_REQUEST_FINISHED)
+		return -EIO;
+	last_usable = r->last_usable;
+	pack_percent = r->power.percent;
+	platform_cpus = r->observed_cpus;
+	amd_family = r->amd ? r->family : 0;
+	visited_cpus++;
+	if (visited_cpus == 1)
+		pr_info("ryxunx: XNU SecureDT ABI=%llu logical_cpus=%llu tsc=%llu bytes=%llu AMD=%u capacity=%u/%u\n",
+			r->observed_abi, r->observed_cpus, r->observed_tsc, r->observed_image,
+			amd_family, r->addressable_cores, r->addressable_threads);
+	w->ctl->mode = 0;
+	return 0;
+}
+
 static long verify_pages(void *arg)
 {
 	struct rx_world *w = arg;
@@ -214,7 +352,6 @@ static long verify_pages(void *arg)
 	unsigned int cycle;
 
 	descriptor_tables(w->ctl);
-	w->ctl->for_cr3 = virt_to_phys(w->root);
 	for (cycle = 0; cycle < 2; ++cycle) {
 		for (off = 0; off < w->image.bytes; off += PAGE_SIZE) {
 			const u64 *page = w->image.base + off;
@@ -269,12 +406,24 @@ static int __init rx_machine_init(void)
 	} else if (rc) {
 		return rc;
 	}
-	rc = fki_contig_alloc(PAGE_SIZE, &w.channel);
+	rc = load_platform(&w);
+	if (!rc)
+		rc = fki_contig_alloc(PAGE_SIZE, &w.channel);
 	if (!rc)
 		rc = build_space(&w);
 	if (!rc) {
+		unsigned int cpu;
+
 		cpus_read_lock();
-		rc = work_on_cpu(cpumask_first(cpu_online_mask), verify_pages, &w);
+		/* Serial for now. Each test must run on the named CPU, using
+		 * that CPU's descriptor tables and APIC identity. */
+		for_each_online_cpu(cpu) {
+			rc = work_on_cpu(cpu, verify_platform, &w);
+			if (rc)
+				break;
+		}
+		if (!rc)
+			rc = work_on_cpu(cpumask_first(cpu_online_mask), verify_pages, &w);
 		cpus_read_unlock();
 	}
 	if (!rc)
@@ -288,6 +437,7 @@ static int __init rx_machine_init(void)
 		__free_pages(w.region, M0_REGION_ORDER);
 	if (w.channel.handle)
 		fki_contig_free(&w.channel);
+	vfree(w.platform);
 	if (fixture)
 		vfree(fixture);
 	else

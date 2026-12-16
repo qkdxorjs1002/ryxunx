@@ -14,6 +14,8 @@ OUT=$(cd "$OUT" && pwd)
 stage=$(mktemp -d "$OUT/stage.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 mkdir -p "$stage"/{bin,sbin,dev,proc,sys,tmp,drivers.d,run}
+mkdir -p "$stage/lib/firmware/ryxunx"
+cp "$OUT/pe/platform.bin" "$stage/lib/firmware/ryxunx/platform"
 cp "$(command -v busybox)" "$stage/bin/busybox"
 if readelf -l "$stage/bin/busybox" | grep -q INTERP; then echo "Need busybox-static" >&2; exit 1; fi
 cp vm/init "$stage/init"

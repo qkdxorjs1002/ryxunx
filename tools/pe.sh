@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Build just the platform's early DT reader, under its original APSL.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export OUT=${OUT:-$PWD/build}
+export XNU_SRC=${XNU_SRC:-$OUT/xnu}
+bash tools/fetch.sh --xnu
+pe=$OUT/pe
+mkdir -p "$pe" "$OUT/modules"
+# Use the original structs, parser and bounds checks. Replace the kernel's
+# include preamble only, with our freestanding, heapless boot environment.
+python3 - "$XNU_SRC" "$pe" <<'PY'
+from pathlib import Path
+import sys
+src,dst=map(Path,sys.argv[1:])
+for name,subdir,begin,end,extra in [
+    ("device_tree.h","pexpert","#include <stdbool.h>","#include <sys/appleapiopts.h>",""),
+    ("device_tree.c","gen","#include <pexpert/protos.h>","#include <sys/types.h>",'#include "device_tree.h"')]:
+    data=(src/"pexpert"/subdir/name).read_text()
+    assert data.count(begin)==data.count(end)==1
+    data=data[:data.index(begin)]+'#include "abi.h"\n'+extra+data[data.index(end)+len(end):]
+    (dst/name).write_text(data)
+PY
+flags=(-std=gnu11 -O2 -m64 -mno-red-zone -mgeneral-regs-only -fpie -ffreestanding
+       -fno-stack-protector -fno-builtin -fno-asynchronous-unwind-tables
+       -ffunction-sections -fdata-sections -fcf-protection=branch -Wall -Werror
+       -I"$pe" -Ixnu/pe -Ilinux)
+cc "${flags[@]}" -c "$pe/device_tree.c" -o "$pe/device_tree.o"
+cc "${flags[@]}" -c xnu/pe/start.c -o "$pe/start.o"
+ld -m elf_x86_64 --gc-sections --no-undefined -T xnu/pe/layout.ld \
+   "$pe/start.o" "$pe/device_tree.o" -o "$pe/platform.elf"
+nm "$pe/platform.elf" | grep -E ' (rx_platform_start|SecureDTInit|SecureDTLookupEntry|SecureDTGetProperty)$'
+test -z "$(nm -u "$pe/platform.elf")"
+objcopy -O binary "$pe/platform.elf" "$pe/platform.bin"
+python3 - "$pe/platform.bin" "$OUT/modules/pe_hash.h" <<'PY'
+import hashlib, sys
+from pathlib import Path
+image=Path(sys.argv[1]).read_bytes()
+if len(image)>12288 or image[:4]!=bytes.fromhex("f30f1efa"):
+    raise SystemExit("Invalid fixed guest entry")
+checksum=hashlib.sha256(image).digest()
+Path(sys.argv[2]).write_text("#define RX_PE_BYTES %d\n#define RX_PE_SHA256 {%s}\n" %
+    (len(image),",".join(hex(b) for b in checksum)))
+PY

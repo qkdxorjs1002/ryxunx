@@ -27,7 +27,7 @@ esac
 test -r "$KERNEL" && test -s "$OUT/initramfs.gz" || { echo "Missing kernel or initramfs" >&2; exit 1; }
 tmp=$(mktemp -d "$OUT/qemu.XXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
-truncate -s 64M "$tmp/disk.raw"
+python3 vm/testdisk.py "$tmp/disk.raw"
 cp "$OVMF/OVMF_VARS_4M.fd" "$tmp/vars.fd"
 log=$OUT/guest.log
 timeout --kill-after=5 150 qemu-system-x86_64 -nodefaults -no-user-config \
@@ -41,7 +41,7 @@ timeout --kill-after=5 150 qemu-system-x86_64 -nodefaults -no-user-config \
     -qmp "unix:$tmp/monitor,server=on,wait=off" \
     -device "$video,xres=2560,yres=1600" -device qemu-xhci,id=usb \
     -device usb-kbd,bus=usb.0 -device usb-tablet,bus=usb.0 \
-    -drive "if=none,format=raw,id=nv,file=$tmp/disk.raw" -device nvme,drive=nv,serial=RYXUNX-TEST \
+    -drive "if=none,format=raw,id=nv,file=$tmp/disk.raw,readonly=on" -device nvme,drive=nv,serial=RYXUNX-TEST \
     -netdev user,id=lan,restrict=on -device e1000e,netdev=lan,romfile= \
     -kernel "$KERNEL" -initrd "$OUT/initramfs.gz" \
     -append "console=tty0 console=ttyS0,115200 video=Virtual-1:${physical}MR@144e net.ifnames=0 oops=panic panic=1 loglevel=6" \
@@ -53,7 +53,10 @@ grep -Fqx 'RX PASS touch=direct-press-release' "$log"
 grep -Fqx 'RX END OK' "$log"
 [[ $(grep -c '^RX PASS fki ' "$log") == 2 ]]
 grep -Fqx 'RX PASS reload' "$log"
+grep -Fqx 'RX PASS rejected-corrupt-platform' "$log"
 [[ $(grep -c '^RX PASS FKI separate-space' "$log") == 2 ]]
+[[ $(grep -c '^RX PASS XNU SecureDT cpus=' "$log") == 2 ]]
+[[ $(grep -c '^RX PASS FKI platform clock' "$log") == 2 ]]
 grep -Fqx 'RX PASS guest-s3-resume' "$log"
 grep -Fqx 'RX PASS post-resume display+input' "$log"
 if [[ -n ${XNU_IMAGE:-} ]]; then
