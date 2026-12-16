@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: GPL-2.0-only
+"""Translate untrusted console text into a closed set of events, never excerpts."""
+from collections import Counter, deque
+import re
+
+RULES = {
+    "linux.ready": r"^RX PASS uefi nvme xhci tablet keyboard drm",
+    "linux.input": r"^RX PASS usb-input=tablet\+keyboard",
+    "linux.touch": r"^RX PASS touch=direct-press-release",
+    "linux.scanout": r"^RX PASS scanout=2560x1600 pixels=6",
+    "linux.fki": r"^RX PASS fki cpu=128-roundtrips",
+    "linux.fki_arp": r"^RX PASS xnu0 ARP request and reply",
+    "linux.fki_power_disk": r"^RX PASS FKI platform clock battery=75% NVMe-GPT",
+    "linux.kc_staged": r"^RX PASS Intel Mach-O staged",
+    "linux.fki_cpu": r"^RX PASS FKI separate-space pages=",
+    "linux.pe": r"^RX PASS XNU SecureDT cpus=",
+    "linux.pe_integrity_test": r"^RX PASS rejected-corrupt-platform",
+    "linux.link": r"^RX PASS lan=dhcp-e1000e",
+    "linux.wifi_sim": r"^RX PASS wifi=hwsim-associated",
+    "linux.ble_sim": r"^RX PASS ble=virtual-le-advertisement-received",
+    "linux.battery_sim": r"^RX PASS acpi-pack=75%-discharging",
+    "linux.suspend": r"^RX PASS QMP observed suspended|PM: suspend entry",
+    "linux.resume": r"^RX PASS guest-s3-resume|PM: suspend exit",
+    "linux.resume_input": r"^RX PASS post-resume display\+input",
+    "linux.end": r"^RX END OK$",
+    "linux.shutdown": r"reboot: Power down",
+    "linux.external_module": r"loading out-of-tree module|module license .*taints kernel",
+    "linux.unsigned_module": r"module verification failed:",
+    "linux.xhci_reinit": r"xHC error in resume|root hub lost power or was reset",
+    "linux.wifi_error": r"iwlwifi.*(?:fail|timed out|error|microcode sw error)",
+    "linux.network_error": r"(?:r8169|r8125|e1000e).*(?:error|timeout|timed out)",
+    "linux.bluetooth_error": r"(?:btusb|Bluetooth: hci).*(?:fail|error|timed out)",
+    "linux.usb_error": r"usb .*(?:device descriptor read.*error|unable to enumerate|over-current)",
+    "linux.gpu_error": r"amdgpu.*(?:failed|timeout|fault|error|reset)",
+    "linux.display_error": r"(?:drm|xnu-vt|HDMI|EDID).*(?:failed|invalid|timeout|\*error\*)",
+    "linux.touch_error": r"(?:i2c_hid|hid-multitouch|NVTK0603).*(?:failed|error|timed out)",
+    "xnu.nvme_error": r"AppleNVMe.*(?:assert failed|timeout|reset|error)",
+    "linux.storage_error": r"(?:\bnvme|I/O error).*(?:reset|timeout|error|abort|fail)",
+    "linux.power_error": r"ACPI (?:BIOS )?Error|PM:.*(?:failed|error)|unable to freeze tasks",
+    "linux.firmware_error": r"Direct firmware load .* failed|firmware: failed to load",
+    "linux.fki_error": r"(?:ryxunx|fki|rx_machine|rx_stage).*(?:exception|failed|unknown symbol)",
+    "linux.kernel_error": r"BUG:|Oops:|soft lockup|hard LOCKUP|general protection fault|WARNING: CPU:",
+    "kernel.panic": r"\bpanic\(|\bpanic:|\bkernel panic",
+    "cpu.unsupported": r"\bUnsupported CPU\b",
+    "xnu.efi": r"^OVMF virtual runtime ",
+    "xnu.loader_error": r"ryxunx EFI error|Cannot claim unslid kernel region",
+    "xnu.entry": r"^Handing CPU to XNU",
+    "xnu.darwin": r"Darwin Kernel Version \d+\.\d+",
+    "xnu.acpi": r"ACPI: [1-9]\d* ACPI AML tables successfully",
+    "xnu.apfs": r"apfs_module_start:.*load:",
+    "xnu.efi_error": r"AppleEFIRuntime\([0-9.]+\)",
+    "xnu.acpi_timeout": r"busy timeout.*AppleACPICPU",
+    "xnu.wait_root": r"Still waiting for root device|Waiting for boot volume",
+    "xnu.root_error": r"cannot mount root|IOFindBSDRoot.*(?:failed|error)",
+    "xnu.root": r"^BSD root:|Got boot device = ",
+    "xnu.recovery_mounted": r"mount-complete volume macOS Base System",
+    "xnu.launchd": r"hello, launchd",
+    "xnu.update": r"Restore environment starting\.",
+    "xnu.recovery": r"BaseSystem environment starting\.",
+    "xnu.sip_on": r"System Integrity Protection is engaged",
+    "xnu.hid": r"AppleUserUSBHostHIDDevice-.*::start\(IOUSBHostInterface.*\) ok",
+    "xnu.service_io_error": r"Service could not initialize: posix_spawn.*Input/output error",
+    "xnu.windowserver": r"Successfully spawned WindowServer\[",
+    "xnu.recovery_agent": r"Successfully spawned RecoveryOS Agent\[",
+    "xnu.language_ui": r"Language Chooser\[\d+\]: show choice window",
+    "xnu.windowserver_exit": r"\(system/com\.apple\.WindowServer \[\d+\]\).*exited due to",
+    "mac.appkit": r"RX_MAC desktop display=1 appkit_window=1",
+    "mac.finder_dock": r"RX_MAC desktop .*finder=1 dock=1",
+    "mac.metal_correct": r"RX_MAC metal .* elements=4194304 wrong=0\b",
+    "mac.metal_error": r"RX_MAC metal unavailable|RX_MAC metal .* wrong=[1-9]",
+    "venus.clients": r"^255 clients: ok$",
+    "venus.blobs": r"^more blobs than 1024 descriptors: ok$",
+    "test.failed": r"^RX FAIL |^RX RECOVERY FAIL ",
+    "test.recovery_screen": r"^RX RECOVERY PASS standalone-screen=",
+    "test.deadline": r"^QEMU exit 124$|qemu: terminating on signal 15.*timeout",
+}
+# One match per line is enough except for the two independent AppKit checks.
+PATTERNS = tuple((name, re.compile(pattern, re.I)) for name, pattern in RULES.items())
+FAILURES = {k for k in RULES if k.endswith(("_error", "_timeout", "_exit"))} | {
+    "kernel.panic", "cpu.unsupported", "test.failed", "linux.xhci_reinit"}
+NUMBERS = {
+    "secure_dt_cpus": (r"^RX PASS XNU SecureDT cpus=(\d{1,3})", 256),
+    "visited_cpus": (r"^RX PASS XNU SecureDT .* tested=(\d{1,3})", 256),
+    "pages": (r"^RX PASS FKI separate-space pages=(\d{1,6})", 131072),
+    "switches": (r"^RX PASS FKI separate-space .* switches=(\d{1,6})", 262144),
+    "kms_millihz": (r"xnu-vt: scanout \d+x\d+ (\d{4,6}) mHz", 500000),
+    "xnu_cpus": (r"^RX STATE .* cpus=(\d{1,3})", 256),
+    "tasks": (r"^RX STATE .* tasks=(\d{1,6})", 100000),
+    "mac_width": (r"^RX_MAC panel width=(\d{2,5})", 16384),
+    "mac_height": (r"^RX_MAC panel .* height=(\d{2,5})", 16384),
+}
+FAST = re.compile(r"RX |RX_|xnu-vt|amdgpu|iwlwifi|r8169|r8125|e1000e|bluetooth|btusb|usb|xhci|drm|HDMI|EDID|i2c_hid|NVTK|nvme|firmware|ACPI|PM:|taint|module |panic|bug:|oops|warning:|lockup|trap|fault|timeout|ryxunx|fki|rx_machine|rx_stage|darwin kernel|appleefi|boot (?:device|volume)|mount root|IOFindBSDRoot|root device|BSD root|apfs|service could|hello, launchd|environment starting|integrity protection|language chooser|successfully spawned|windowserver \[|QEMU|power down|unsupported cpu|ovmf virtual|handing cpu|i/o error", re.I)
+
+
+def classify(data):
+    counts = Counter()
+    recent = deque(maxlen=16)
+    observations = {}
+    first_issue = None
+    for line_number, original in enumerate(data.split("\n"), 1):
+        line = original[:2048].strip()
+        if not FAST.search(line) and not line.startswith(("255 clients:", "more blobs than")):
+            continue
+        if line.startswith(("RX ", "RX_MAC", "xnu-vt")):
+            for key, (pat, maximum) in NUMBERS.items():
+                m = re.search(pat, line)
+                if m and int(m[1]) <= maximum:
+                    observations[key] = int(m[1])
+        for key, pattern in PATTERNS:
+            if pattern.search(line):
+                counts[key] += 1
+                event = {"line": line_number, "event": key}
+                if key in FAILURES and not first_issue:
+                    first_issue = event
+                if not recent or recent[-1]["event"] != key:
+                    recent.append(event)
+                if key not in ("mac.appkit", "kernel.panic"):
+                    break
+    return {"counts": dict(counts), "last_events": list(recent),
+            "first_issue": first_issue, "measurements": observations}

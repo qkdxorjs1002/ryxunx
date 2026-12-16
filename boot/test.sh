@@ -23,5 +23,5 @@ if ((rc != 124)); then
     echo "Unexpected VM exit $rc before the observation limit" >&2
     exit 1
 fi
-python3 boot/verify.py "$result/session.log" "$result"
+python3 boot/verify.py "$result/session.log" "$result" | tee "$result/screen.log"
 echo "Local evidence in $result. Do not publish these files."
