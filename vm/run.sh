@@ -54,6 +54,9 @@ grep -Fqx 'RX END OK' "$log"
 grep -Fqx 'RX PASS reload' "$log"
 grep -Fqx 'RX PASS guest-s3-resume' "$log"
 grep -Fqx 'RX PASS post-resume display+input' "$log"
+if [[ -n ${XNU_IMAGE:-} ]]; then
+    [[ $(grep -c '^RX PASS Intel Mach-O staged' "$log") == 2 ]]
+fi
 grep -Fqx 'RX PASS lan=dhcp-e1000e' "$log"
 grep -Fqx 'RX PASS wifi=hwsim-associated' "$log"
 grep -Fqx 'RX PASS ble=virtual-le-advertisement-received' "$log"

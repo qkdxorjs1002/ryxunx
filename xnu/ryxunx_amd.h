@@ -1,0 +1,26 @@
+/* SPDX-License-Identifier: APSL-2.0 */
+#ifndef RYXUNX_AMD_H
+#define RYXUNX_AMD_H
+
+/* AMD family 1Ah. Read the actual topology instead of assigning an Intel
+ * model number. The low byte of Fn8000_0008 ECX counts threads minus one,
+ * Fn8000_001E EBX[15:8] is the SMT width minus one. */
+struct rx_topology {
+    unsigned int threads;
+    unsigned int cores;
+};
+static inline int
+rx_amd_topology(unsigned int family, unsigned int highest, unsigned int features,
+                unsigned int ecx8, unsigned int ebx1e, struct rx_topology *out)
+{
+    if (family != 0x1a || highest < 0x8000001eU || !(features & (1u << 22)))
+        return 0;
+    unsigned int n = 1 + (ecx8 & 255);
+    unsigned int smt = 1 + ((ebx1e >> 8) & 255);
+    if (!out || smt > 2 || n % smt)
+        return 0;
+    out->threads = n;
+    out->cores = n / smt;
+    return 1;
+}
+#endif

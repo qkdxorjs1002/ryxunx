@@ -1,0 +1,141 @@
+--- a/macho.c
++++ b/macho.c
+@@ -18,11 +18,11 @@
+ 		if ((unsigned long)(end - p) < sizeof(struct lc))
+ 			return 0;
+ 		const struct lc *l = (const void *)p;
+-		if (l->cmdsize < sizeof(struct lc) || l->cmdsize > (unsigned long)(end - p))
++		if (l->cmdsize < sizeof(struct lc) || (l->cmdsize & 7) || l->cmdsize > (unsigned long)(end - p))
+ 			return 0;
+ 		p += l->cmdsize;
+ 	}
+-	return 1;
++	return p == end;
+ }
+ 
+ static int cstr_bounded_eq(const char *s, unsigned long max_len, const char *want)
+@@ -48,16 +48,32 @@
+ 	for (const struct lc *l = (const void *)((img)->file + sizeof(struct mh64)), *_e = (const void *)((img)->file + sizeof(struct mh64) + ((const struct mh64 *)(img)->file)->sizeofcmds); \
+ 	     _lci < _ncmds && LC_OK(l, _e); _lci++, l = (const void *)((const char *)l + l->cmdsize))
+ 
++/* An Intel kernel carries x86_THREAD_STATE64 (flavor 4, 42 words).
++ * The first 16 quadwords precede RIP. Do not interpret an arm64 PC here. */
++static int read_rip(const struct lc *l, u64_t *rip)
++{
++	const u32_t *t = (const void *)(l + 1);
++
++	if (l->cmdsize != sizeof(*l) + 44 * sizeof(*t) || t[0] != 4 || t[1] != 42)
++		return -ENOEXEC;
++	x_memcpy(rip, t + 2 + 2 * 16, sizeof(*rip));
++	return *rip ? 0 : -ENOEXEC;
++}
++
+ int macho_load(struct xnu_image *img, const void *file, unsigned long size, unsigned long extra)
+ {
+ 	const struct mh64 *mh = file;
+-	int err;
+-	(void)err;
++	/* x86 callers stage non-executable pages via FKI, with no host
++	 * address slide. Only the parse-and-place API is meaningful here. */
++	if (!img || extra != ~0UL || ((unsigned long)file & 7))
++		return -ENOEXEC;
++	*img = (struct xnu_image){};
+ 
+ 	img->file = file; img->file_size = size;
+ 	if (!file || size < sizeof(*mh) || mh->magic != MH_MAGIC_64)
+ 		return -ENOEXEC;
+-	if (!lc_bounds_ok(img->file, size, mh->ncmds, mh->sizeofcmds))
++	if (mh->cputype != 0x01000007 || (mh->filetype != 2 && mh->filetype != MH_FILESET) ||
++	    !lc_bounds_ok(img->file, size, mh->ncmds, mh->sizeofcmds))
+ 		return -ENOEXEC;
+ 	img->vmlow = ~0ULL; img->vmhigh = 0;
+ 	FOR_EACH_LC(img, l) {
+@@ -86,11 +102,8 @@
+ 				return -ENOEXEC;
+ 			img->symtab = (const void *)l;
+ 		} else if (l->cmd == LC_UNIXTHREAD) {
+-			/* flavor, count, then arm_thread_state64: x[29], fp, lr, sp, pc */
+-			if (l->cmdsize < sizeof(struct lc) + (2 + 2 * 32) * sizeof(u32_t) + sizeof(u64_t))
+-				return -ENOEXEC;
+-			const u32_t *t = (const void *)(l + 1);
+-			img->entry = *(const u64_t *)(t + 2 + 2 * 32);
++			if (img->entry || read_rip(l, &img->entry))
++				return -ENOEXEC;
+ 		}
+ 	}
+ 	if (img->vmhigh <= img->vmlow)
+@@ -109,15 +122,17 @@
+ 			if (fe->entry_id >= fe->cmdsize ||
+ 			    !cstr_bounded_eq((const char *)fe + fe->entry_id, fe->cmdsize - fe->entry_id, "com.apple.kernel"))
+ 				continue;
+-			if (fe->fileoff > size || size - fe->fileoff < sizeof(struct mh64))
++			if (img->kernel_mh || (fe->fileoff & 7) || fe->fileoff > size || size - fe->fileoff < sizeof(struct mh64))
+ 				return -ENOEXEC;
+ 			const struct mh64 *kh = (const void *)((const char *)file + fe->fileoff);
+-			if (kh->magic != MH_MAGIC_64 ||
++			if (kh->magic != MH_MAGIC_64 || kh->cputype != mh->cputype ||
+ 			    !lc_bounds_ok((const unsigned char *)kh, size - fe->fileoff, kh->ncmds, kh->sizeofcmds))
+ 				return -ENOEXEC;
+ 			img->kernel_mh = fe->vmaddr;
+ 			const struct lc *kl = (const void *)(kh + 1);
+ 			for (u32_t i = 0; i < kh->ncmds; i++, kl = (const void *)((const char *)kl + kl->cmdsize)) {
++				if (kl->cmd == LC_UNIXTHREAD && !img->entry && read_rip(kl, &img->entry))
++					return -ENOEXEC;
+ 				if (kl->cmd == LC_SYMTAB) {
+ 					if (kl->cmdsize < sizeof(struct symtab_lc))
+ 						return -ENOEXEC;
+@@ -134,15 +149,18 @@
+ 		    (u64_t)st->stroff > size || (u64_t)st->strsize > size - st->stroff)
+ 			return -ENOEXEC;
+ 	}
+-	if (extra == ~0UL)		/* parse only: the caller places the image (macho_copy) */
+-		return 0;
+-	if ((img->vmhigh - img->vmlow) + extra < (img->vmhigh - img->vmlow))
+-		return -ENOMEM;
+-	err = fki_region_alloc(img->vmhigh - img->vmlow + extra, &img->region);
+-	if (err)
+-		return err;
+-	img->slide = (u64_t)img->region.va - img->vmlow;
+-	return macho_copy(img, img->region.va);
++	if (img->vmhigh - img->vmlow > (512ULL << 20) || img->vmlow < 0xffffff8000000000ULL)
++		return -ENOEXEC;
++	/* RIP must name file-backed code. Never enter a hole or zero-fill. */
++	FOR_EACH_LC(img, l) {
++		if (l->cmd == LC_SEGMENT_64) {
++			const struct seg64 *s = (const void *)l;
++			if (s->vmsize && (s->initprot & 4) && img->entry >= s->vmaddr &&
++			    img->entry - s->vmaddr < s->filesize)
++				return 0;
++		}
++	}
++	return -ENOEXEC;
+ }
+ 
+ /* Copy the segments to dst, which is where vmlow will live. */
+@@ -162,6 +180,7 @@
+ 	return 0;
+ }
+ 
++#if defined(__aarch64__)
+ static inline u64_t sign(u64_t v, unsigned key, u64_t disc)
+ {
+ 	switch (key) {
+@@ -220,6 +239,7 @@
+ 	}
+ 	return (int)n;
+ }
++#endif
+ 
+ int macho_va_to_loaded(const struct xnu_image *img, u64_t unslid, u64_t len, u64_t *out_va)
+ {
+@@ -272,7 +292,9 @@
+ 	if (!mh_vm || !macho_va_to_loaded(img, mh_vm, sizeof(struct mh64), &mh_va))
+ 		return -ENOEXEC;
+ 	*mh_unslid = mh_vm;
+-	unsigned char *mh = (unsigned char *)mh_va;
++	if (mh_va != (unsigned long)mh_va)
++		return -ENOEXEC;
++	unsigned char *mh = (unsigned char *)(unsigned long)mh_va;
+ 	const struct mh64 *h = (const void *)mh;
+ 	/*
+ 	 * The commands as loaded, which are not the file's that macho_load checked when a segment lies over them or a

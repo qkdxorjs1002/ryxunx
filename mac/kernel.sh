@@ -24,6 +24,10 @@ checkout AvailabilityVersions 149b1777f3e8c2133042d8e188f72e3adf6a7110
 checkout libdispatch 2361ffb78a76f7ee488cd052eb0bc5c767118bf9
 mkdir "$work/src"
 git -C "$XNU_SRC" archive "$XNU_COMMIT" | tar -xf - -C "$work/src"
+cp xnu/ryxunx_amd.h "$work/src/osfmk/i386/"
+for diff in xnu/amd-*.patch; do
+    patch -f -p1 -d "$work/src/osfmk/i386" < "$diff"
+done
 cd "$work"
 source_sdk=$(cd "$(xcrun --sdk macosx --show-sdk-path)" && pwd -P)
 version=$(xcrun --sdk macosx --show-sdk-version)
@@ -42,7 +46,7 @@ ditto AvailabilityVersions/dst/usr/local/libexec "$sdk/usr/local/libexec"
 export RC_DARWIN_KERNEL_VERSION=25.5.0
 args=(SDKROOT="$sdk" SDKROOT_RESOLVED="$sdk" HOST_SDKROOT_RESOLVED="$source_sdk"
       SDKVERSION="$version" PLATFORMPATH="$platform" PLATFORM=MacOSX ARCH_CONFIGS=X86_64
-      KERNEL_CONFIGS=DEVELOPMENT DO_CTFMERGE=0)
+      KERNEL_CONFIGS=DEVELOPMENT DO_CTFMERGE=0 BUILD_WERROR=0)
 make -C src -j"$JOBS" "${args[@]}" installhdrs
 ditto src/BUILD/dst "$sdk"
 xcodebuild -project libdispatch/libdispatch.xcodeproj -target libfirehose_kernel \
@@ -72,4 +76,6 @@ otool -hv "$kernel"
 shasum -a 256 "$kernel"
 mkdir -p "$OUT/intel"
 cp "$kernel" "$OUT/intel/kernel.development"
+cd "$repo"
+OUT="$OUT" bash tools/image.sh "$OUT/intel/kernel.development"
 echo "Built $OUT/intel/kernel.development"

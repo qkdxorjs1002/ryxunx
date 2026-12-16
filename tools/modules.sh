@@ -16,3 +16,9 @@ done
 cp linux/Kbuild linux/*.c linux/*.h "$mod/"
 make -s -C "$KDIR" M="$mod" -j"${JOBS:-4}" modules
 modinfo -F vermagic "$mod/fki.ko"
+export OUT
+bash tools/image.sh
+cp xnu/Kbuild "$OUT/xnu-ko/"
+stage=$(cd "$OUT/xnu-ko" && pwd)
+make -s -C "$KDIR" M="$stage" KBUILD_EXTRA_SYMBOLS="$mod/Module.symvers" -j"${JOBS:-4}" modules
+modinfo -F vermagic "$stage/rx_stage.ko"

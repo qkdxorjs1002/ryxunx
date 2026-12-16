@@ -1,4 +1,4 @@
 * text=auto eol=lf
 *.png binary
-# A blank context line in unified diffs consists of one space.
-*.patch whitespace=-blank-at-eol
+# Unified diff context adds one space before blank or tab-indented lines.
+*.patch whitespace=-blank-at-eol,-space-before-tab

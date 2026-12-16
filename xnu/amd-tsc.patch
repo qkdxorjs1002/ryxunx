@@ -1,0 +1,38 @@
+--- a/tsc.c
++++ b/tsc.c
+@@ -52,6 +52,7 @@
+ #include <architecture/i386/pio.h>
+ #include <i386/machine_cpu.h>
+ #include <i386/cpuid.h>
++#include <string.h>
+ #include <i386/mp.h>
+ #include <i386/machine_routines.h>
+ #include <i386/proc_reg.h>
+@@ -162,6 +163,27 @@
+ 
+ 			return;
+ 		}
++	}
++
++	/* A host-calibrated timebase avoids Intel-only ratio MSRs and
++	 * the crystal clock assumptions in the Skylake path. The VMM pair
++	 * above remains the preferred source, when the monitor provides it. */
++	if (!strncmp(cpuid_info()->cpuid_vendor, CPUID_VID_AMD, 12)) {
++		uint64_t cpu = EFI_get_frequency("TSCFrequency");
++		uint64_t bus = EFI_get_frequency("FSBFrequency");
++
++		if (bus < Mega || cpu < bus || cpu > 100ULL * Giga) {
++			panic("ryxunx: no valid AMD TSC/bus timebase");
++		}
++		busFreq = bus;
++		tscFreq = cpu;
++		busFCvtt2n = (Giga << 32) / busFreq;
++		tscFCvtt2n = (Giga << 32) / tscFreq;
++		busFCvtn2t = 0xFFFFFFFFFFFFFFFFULL / busFCvtt2n;
++		tscFCvtn2t = 0xFFFFFFFFFFFFFFFFULL / tscFCvtt2n;
++		tscGranularity = tscFreq / busFreq;
++		bus2tsc = tmrCvt(busFCvtt2n, tscFCvtn2t);
++		return;
+ 	}
+ 
+ 	switch (cpuid_cpufamily()) {

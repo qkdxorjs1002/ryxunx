@@ -19,6 +19,13 @@ if readelf -l "$stage/bin/busybox" | grep -q INTERP; then echo "Need busybox-sta
 cp vm/init "$stage/init"
 chmod 755 "$stage/init"
 cp "$OUT"/modules/{fki,rx_test,rx_pm_test}.ko "$stage/"
+cp "$OUT/xnu-ko/rx_stage.ko" "$stage/"
+if [[ -n ${XNU_IMAGE:-} ]]; then
+    "$OUT/inspect-xnu" "$XNU_IMAGE"
+    mkdir -p "$stage/lib/firmware/ryxunx"
+    cp "$XNU_IMAGE" "$stage/lib/firmware/ryxunx/kernel"
+    echo 'Private VM image includes a local XNU kernel. Do not distribute.'
+fi
 iasl -p "$OUT/battery" vm/battery.asl
 cp "$OUT/ryxunx-vt" "$stage/"
 mkdir -p "$stage/lib64" "$stage/lib"

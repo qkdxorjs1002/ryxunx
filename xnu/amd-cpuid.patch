@@ -1,0 +1,129 @@
+--- a/cpuid.c
++++ b/cpuid.c
+@@ -324,7 +324,13 @@
+ }
+ 
+ 
+-/* this function is Intel-specific */
++#include "ryxunx_amd.h"
++
++static boolean_t
++rx_is_amd(const i386_cpu_info_t *info)
++{
++	return strncmp(CPUID_VID_AMD, info->cpuid_vendor, 12) == 0;
++}
+ static void
+ cpuid_set_cache_info( i386_cpu_info_t * info_p )
+ {
+@@ -344,7 +350,7 @@
+ 	/* Get processor cache descriptor info using leaf 2.  We don't use
+ 	 * this internally, but must publish it for KEXTs.
+ 	 */
+-	for (i = 0; i < sizeof(info_p->cache_info) / 16; i++) {
++	for (i = 0; !rx_is_amd(info_p) && i < sizeof(info_p->cache_info) / 16; i++) {
+ 		/* byte 0 gives number of cpuid calls to get all descriptors */
+ 		if (i > 0 && i >= info_p->cache_info[0]) {
+ 			break;
+@@ -366,7 +372,7 @@
+ 	 * Loop over each cache on the processor.
+ 	 */
+ 	cpuid_fn(0, cpuid_result);
+-	if (cpuid_result[eax] >= 4) {
++	if (rx_is_amd(info_p) || cpuid_result[eax] >= 4) {
+ 		cpuid_deterministic_supported = TRUE;
+ 	}
+ 
+@@ -382,7 +388,7 @@
+ 		uint32_t        cache_partitions;
+ 		uint32_t        colors;
+ 
+-		reg[eax] = 4;           /* cpuid request 4 */
++		reg[eax] = rx_is_amd(info_p) ? 0x8000001d : 4;
+ 		reg[ecx] = index;       /* index starting at 0 */
+ 		cpuid(reg);
+ 		DBG("cpuid(4) index=%d eax=0x%x\n", index, reg[eax]);
+@@ -392,8 +398,9 @@
+ 		}
+ 		cache_level             = bitfield32(reg[eax], 7, 5);
+ 		cache_sharing           = bitfield32(reg[eax], 25, 14) + 1;
+-		info_p->cpuid_cores_per_package
+-		        = bitfield32(reg[eax], 31, 26) + 1;
++		if (!rx_is_amd(info_p)) {
++			info_p->cpuid_cores_per_package = bitfield32(reg[eax], 31, 26) + 1;
++		}
+ 		cache_linesize          = bitfield32(reg[ebx], 11, 0) + 1;
+ 		cache_partitions        = bitfield32(reg[ebx], 21, 12) + 1;
+ 		cache_associativity     = bitfield32(reg[ebx], 31, 22) + 1;
+@@ -656,10 +663,16 @@
+ 	 * and bracket this with the approved procedure for reading the
+ 	 * the microcode version number a.k.a. signature a.k.a. BIOS ID
+ 	 */
+-	wrmsr64(MSR_IA32_BIOS_SIGN_ID, 0);
++	/* The IA32 microcode revision sequence and platform ID are Intel-only.
++	 * Linux owns CPU firmware updates in a hosted AMD boot. */
++	if (!rx_is_amd(info_p)) {
++		wrmsr64(MSR_IA32_BIOS_SIGN_ID, 0);
++	}
+ 	cpuid_fn(1, reg);
+-	info_p->cpuid_microcode_version =
+-	    (uint32_t) (rdmsr64(MSR_IA32_BIOS_SIGN_ID) >> 32);
++	if (!rx_is_amd(info_p)) {
++		info_p->cpuid_microcode_version =
++		    (uint32_t) (rdmsr64(MSR_IA32_BIOS_SIGN_ID) >> 32);
++	}
+ 	info_p->cpuid_signature = reg[eax];
+ 	info_p->cpuid_stepping  = bitfield32(reg[eax], 3, 0);
+ 	info_p->cpuid_model     = bitfield32(reg[eax], 7, 4);
+@@ -671,7 +684,9 @@
+ 	info_p->cpuid_features  = quad(reg[ecx], reg[edx]);
+ 
+ 	/* Get "processor flag"; necessary for microcode update matching */
+-	info_p->cpuid_processor_flag = (rdmsr64(MSR_IA32_PLATFORM_ID) >> 50) & 0x7;
++	if (!rx_is_amd(info_p)) {
++		info_p->cpuid_processor_flag = (rdmsr64(MSR_IA32_PLATFORM_ID) >> 50) & 0x7;
++	}
+ 
+ 	/* Fold extensions into family/model */
+ 	if (info_p->cpuid_family == 0x0f || info_p->cpuid_family == 0x06) {
+@@ -957,7 +972,27 @@
+ 	cpuid_set_generic_info(info_p);
+ 
+ 	/* verify we are running on a supported CPU */
+-	if ((strncmp(CPUID_VID_INTEL, info_p->cpuid_vendor,
++	if (rx_is_amd(info_p)) {
++		uint32_t features[4], topology[4], cores[4];
++		struct rx_topology limits;
++
++		if (info_p->cpuid_max_ext < 0x8000001e ||
++		    !(info_p->cpuid_extfeatures & CPUID_EXTFEATURE_TSCI)) {
++			panic("ryxunx: missing AMD topology or invariant TSC");
++		}
++		cpuid_fn(0x80000001, features);
++		cpuid_fn(0x80000008, topology);
++		cpuid_fn(0x8000001e, cores);
++		if (!rx_amd_topology(info_p->cpuid_family, info_p->cpuid_max_ext,
++		    features[ecx], topology[ecx], cores[ebx], &limits)) {
++			panic("ryxunx: unsupported AMD topology");
++		}
++		/* Do not report an Intel family to user space. Firmware and
++		 * ACPI enumerate active CPUs. These are CPUID address limits. */
++		info_p->cpuid_cpufamily = CPUFAMILY_UNKNOWN;
++		info_p->cpuid_cores_per_package = limits.cores;
++		info_p->cpuid_logical_per_package = limits.threads;
++	} else if ((strncmp(CPUID_VID_INTEL, info_p->cpuid_vendor,
+ 	    min(strlen(CPUID_STRING_UNKNOWN) + 1,
+ 	    sizeof(info_p->cpuid_vendor)))) ||
+ 	    (cpuid_set_cpufamily(info_p) == CPUFAMILY_UNKNOWN)) {
+@@ -992,7 +1027,11 @@
+ 	/*
+ 	 * Not all VMMs emulate MSR_CORE_THREAD_COUNT (0x35).
+ 	 */
+-	if (0 != (info_p->cpuid_features & CPUID_FEATURE_VMM) &&
++	if (rx_is_amd(info_p)) {
++		info_p->core_count = info_p->cpuid_cores_per_package;
++		info_p->thread_count = info_p->cpuid_logical_per_package;
++		cpuid_set_cache_info(info_p);
++	} else if (0 != (info_p->cpuid_features & CPUID_FEATURE_VMM) &&
+ 	    PE_parse_boot_argn("-nomsr35h", NULL, 0)) {
+ 		info_p->core_count = 1;
+ 		info_p->thread_count = 1;

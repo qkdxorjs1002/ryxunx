@@ -74,6 +74,12 @@ if insmod /fki.ko cpu_list=0,0; then exit 1; fi
 echo "RX PASS rejected-duplicate-cpu"
 for i in 1 2; do
     insmod /fki.ko
+    if test -f /lib/firmware/ryxunx/kernel; then
+        insmod /rx_stage.ko
+        test -d /sys/module/rx_stage
+        echo 'RX PASS Intel Mach-O staged, not executed'
+        echo 'ryxunx   /   Intel kernel collection staged   /   execution pending' > /dev/tty1
+    fi
     test -e /dev/xnu-chan0
     test -e /dev/xnu-chan1
     test -e /dev/xnu-hostcall
@@ -102,6 +108,7 @@ for i in 1 2; do
     cat /run/test
     cat /run/test > /dev/tty1
     rmmod rx_test
+    if test -d /sys/module/rx_stage; then rmmod rx_stage; fi
     rmmod fki
     test ! -e /dev/xnu-chan1
     test ! -d /sys/class/net/xnu0

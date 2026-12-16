@@ -15,5 +15,12 @@
 *.dSYM/
 *.sdk/
 *.ipsw
+*.kc
+*.pkg
+*.spv
+*.part
+*.elf
+*.aml
+kernel.development*
 __pycache__/
 .DS_Store
