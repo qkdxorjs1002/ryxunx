@@ -372,7 +372,8 @@ def test_logs(folder):
     # At most one record per source, labelled separately. A stand-alone
     # Darwin log is never evidence of an integrated Linux-hosted session.
     records = []
-    for name, source in (("guest.log","linux-vm"), ("desktop.txt","mac-desktop-probe"),
+    for name, source in (("guest.log","linux-vm"), ("guest-kernel.log","linux-vm-kernel"),
+                         ("desktop.txt","mac-desktop-probe"),
                          ("metal.txt","mac-metal-probe"), ("venus/bridge.log","venus-bridge")):
         if (folder/name).is_file():
             records.append(from_file(folder/name,source))

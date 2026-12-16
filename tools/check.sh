@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Host checks plus optional on-screen Linux/FKI tests. No device installs.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+export OUT=${OUT:-$PWD/build} XNU_SRC=${XNU_SRC:-${OUT:-$PWD/build}/xnu}
+case ${1:-} in
+    ''|--vm) ;;
+    *) echo "Usage: bash tools/check.sh [--vm]" >&2; exit 2 ;;
+esac
+for script in boot/*.sh host/*.sh mac/*.sh tools/*.sh vm/*.sh vm/init ryxunx-diag; do
+    bash -n "$script"
+done
+mkdir -p "$OUT"
+bash tools/fetch.sh --xnu
+python3 -m unittest discover -s tests -v
+cc -std=gnu11 -Wall -Wextra -Werror -O2 xnu/topology_test.c -o "$OUT/topology"
+"$OUT/topology"
+bash tools/pe-test.sh
+bash tools/display.sh
+bash boot/build.sh
+if [[ -n ${XNU_IMAGE:-} ]]; then "$OUT/inspect-xnu" "$XNU_IMAGE"; fi
+echo 'RX PASS source, topology, platform, display, loader and diagnostic checks'
+if [[ ${1:-} != --vm ]]; then exit 0; fi
+
+bash vm/build.sh
+result=$(mktemp -d "$OUT/check.XXXXXX")
+for shape in landscape portrait; do
+    rc=0
+    PANEL=$shape bash vm/run.sh 2>&1 | tee "$result/$shape.log" || rc=$?
+    if [[ -f $OUT/guest-kernel.log ]]; then
+        cp "$OUT/guest-kernel.log" "$result/$shape-kernel.log"
+    fi
+    if ((rc)); then
+        echo "Linux $shape check failed ($rc). See $result." >&2
+        exit "$rc"
+    fi
+done
+echo "RX PASS both visible Linux VM orientations. Logs in $result"

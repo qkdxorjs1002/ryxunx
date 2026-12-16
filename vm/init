@@ -6,7 +6,9 @@ export LD_LIBRARY_PATH=/lib
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
-exec </dev/console >/dev/console 2>&1
+# Keep test records on COM2. The kernel owns COM1 throughout, including S3.
+exec </dev/console >/dev/ttyS1 2>&1
+stty -F /dev/ttyS1 115200 -echo
 detach_display() {
     for con in /sys/class/vtconsole/vtcon*; do
         if grep -iq 'frame buffer' "$con/name"; then echo 0 > "$con/bind"; fi
