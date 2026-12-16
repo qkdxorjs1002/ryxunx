@@ -15,7 +15,7 @@ import sys, re
 stage, path = sys.argv[1:]
 lines = open(path, errors="replace").read().splitlines()
 errors = [s for s in lines if re.search(r"error:|failed:|not found|cannot |No such file|undefined symbols|fatal:|\*\*\*|unrecognized|unknown architecture", s, re.I)]
-for s in (errors[:4] or lines[-5:]):
+for s in list(dict.fromkeys(errors[:3] + errors[-3:] + lines[-2:])):
     print("::error title=" + stage + "::" + s.strip()[:400].replace("%", "%25"))
 PY
     exit 1

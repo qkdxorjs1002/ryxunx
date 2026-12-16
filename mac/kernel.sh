@@ -25,12 +25,15 @@ checkout libdispatch 2361ffb78a76f7ee488cd052eb0bc5c767118bf9
 mkdir "$work/src"
 git -C "$XNU_SRC" archive "$XNU_COMMIT" | tar -xf - -C "$work/src"
 cd "$work"
-source_sdk=$(xcrun --sdk macosx --show-sdk-path)
+source_sdk=$(cd "$(xcrun --sdk macosx --show-sdk-path)" && pwd -P)
 version=$(xcrun --sdk macosx --show-sdk-version)
 [[ $version == 26.* ]] || { echo "Expected SDK 26.x, found $version" >&2; exit 1; }
 sdk=$work/MacOSX$version.sdk
 platform=$(xcrun --sdk macosx --show-sdk-platform-path)
-ditto "$source_sdk" "$sdk"
+# Dereference only the top-level SDK alias. Xcode resolves platform tools
+# against the installed SDK and reads the generated headers from our copy.
+cp -cR "$source_sdk" "$sdk" || ditto "$source_sdk" "$sdk"
+test -f "$sdk/SDKSettings.plist"
 chmod -R u+w "$sdk"
 # Only the generation tool is needed from AvailabilityVersions.
 make -C AvailabilityVersions install CMAKE="$(command -v cmake)" NINJA="$(command -v ninja)"
@@ -38,12 +41,13 @@ mkdir -p "$sdk/usr/local/libexec"
 ditto AvailabilityVersions/dst/usr/local/libexec "$sdk/usr/local/libexec"
 export RC_DARWIN_KERNEL_VERSION=25.5.0
 args=(SDKROOT="$sdk" SDKROOT_RESOLVED="$sdk" HOST_SDKROOT_RESOLVED="$source_sdk"
-      SDKVERSION="$version" PLATFORMPATH="$platform" ARCH_CONFIGS=X86_64
+      SDKVERSION="$version" PLATFORMPATH="$platform" PLATFORM=MacOSX ARCH_CONFIGS=X86_64
       KERNEL_CONFIGS=DEVELOPMENT DO_CTFMERGE=0)
 make -C src -j"$JOBS" "${args[@]}" installhdrs
 ditto src/BUILD/dst "$sdk"
 xcodebuild -project libdispatch/libdispatch.xcodeproj -target libfirehose_kernel \
-    -sdk "$sdk" -configuration Release ARCHS=x86_64 VALID_ARCHS=x86_64 \
+    -sdk macosx -configuration Release ARCHS=x86_64 VALID_ARCHS=x86_64 \
+    HEADER_SEARCH_PATHS="$work/libdispatch $sdk/System/Library/Frameworks/Kernel.framework/PrivateHeaders $sdk/System/Library/Frameworks/Kernel.framework/Headers $sdk/usr/local/include/os $sdk/usr/local/include/firehose" \
     ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO PRODUCT_NAME=firehose_kernel \
     DSTROOT="$work/firehose" install
 ditto firehose/usr/local "$sdk/usr/local"
