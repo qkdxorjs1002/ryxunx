@@ -24,6 +24,25 @@ checkout AvailabilityVersions 149b1777f3e8c2133042d8e188f72e3adf6a7110
 checkout libdispatch 2361ffb78a76f7ee488cd052eb0bc5c767118bf9
 mkdir "$work/src"
 git -C "$XNU_SRC" archive "$XNU_COMMIT" | tar -xf - -C "$work/src"
+# Apple stopped including TrustCache in EXTERNAL_HEADERS. Use a matching
+# header set supplied on the Mac when available. The fallback is Apple's
+# last public set and can establish source compatibility only. Do not link
+# a production KC against it without separate runtime ABI verification.
+kernel_name=kernel.development
+if [[ -n ${TRUSTCACHE_HEADERS:-} ]]; then
+    test -f "$TRUSTCACHE_HEADERS/API.h"
+    ditto "$TRUSTCACHE_HEADERS" "$work/src/EXTERNAL_HEADERS/TrustCache"
+elif [[ ! -e "$work/src/EXTERNAL_HEADERS/TrustCache/API.h" ]]; then
+    tc_rev=1b191cb58250d0705d8a51287127505aa4bc0789 # xnu-8796.141.3
+    git init -q "$work/headers"
+    git -C "$work/headers" fetch --depth=1 --filter=blob:none \
+        https://github.com/apple-oss-distributions/xnu.git "$tc_rev"
+    [[ $(git -C "$work/headers" rev-parse FETCH_HEAD) == "$tc_rev" ]]
+    git -C "$work/headers" checkout -q "$tc_rev" -- EXTERNAL_HEADERS/TrustCache
+    ditto "$work/headers/EXTERNAL_HEADERS/TrustCache" "$work/src/EXTERNAL_HEADERS/TrustCache"
+    kernel_name=kernel.compile-check
+    echo 'Compile test only. TrustCache runtime compatibility is unverified.'
+fi
 cp xnu/ryxunx_amd.h "$work/src/osfmk/i386/"
 for diff in xnu/amd-*.patch; do
     patch -f -p1 -d "$work/src/osfmk/i386" < "$diff"
@@ -75,7 +94,7 @@ lipo "$kernel" -verify_arch x86_64
 otool -hv "$kernel"
 shasum -a 256 "$kernel"
 mkdir -p "$OUT/intel"
-cp "$kernel" "$OUT/intel/kernel.development"
+cp "$kernel" "$OUT/intel/$kernel_name"
 cd "$repo"
-OUT="$OUT" bash tools/image.sh "$OUT/intel/kernel.development"
-echo "Built $OUT/intel/kernel.development"
+OUT="$OUT" bash tools/image.sh "$OUT/intel/$kernel_name"
+echo "Built $OUT/intel/$kernel_name"

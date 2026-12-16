@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'mac/kernel.sh'
+      - 'mac/ci.sh'
       - 'xnu/amd-*.patch'
       - 'xnu/ryxunx_amd.h'
       - 'sources.env'
