@@ -2,14 +2,65 @@
 # SPDX-License-Identifier: APSL-2.0
 # This VM tests the Apple kernel independently of the Linux FKI machine layer.
 set -euo pipefail
+umask 077
 cd "$(dirname "$0")/.."
 : "${OUT:=$PWD/build}" "${ROOT:=/}" "${MEDIA:=$PWD/../local-media}"
 kc=$MEDIA/BootKernelExtensions.kc
 rd=$MEDIA/x86_64SURamDisk.dmg
-test -r "$rd" && test -r "$kc" || { echo 'No local Intel update assets' >&2; exit 1; }
+test -r "$kc" || { echo 'No local Intel KC' >&2; exit 1; }
+storage=()
+input=()
+case ${SYSTEM:=update} in
+    update)
+        test -r "$rd" || { echo 'No Intel update RAM disk' >&2; exit 1; } ;;
+    recovery)
+        test "${FIRMWARE:-ovmf}" = ovmf || { echo 'Recovery requires OVMF' >&2; exit 2; }
+        test -f "$MEDIA/BaseSystem.raw" && test -f "$MEDIA/BaseSystem.uuid" ||
+            { echo 'Run tools/recovery.py first' >&2; exit 1; }
+        disk=$MEDIA/BaseSystem.raw
+        write=snapshot=on
+        if [[ ${KEEP_RECOVERY_COPY:-0} == 1 ]]; then
+            folder=$(mktemp -d "$OUT/boot/recovery.XXXXXX")
+            cp --reflink=auto "$disk" "$folder/test.raw"
+            disk=$folder/test.raw
+            echo "Private recovery test disk in $folder"
+            write=cache=writeback
+        fi
+        storage=(-drive "if=none,id=base,file=$disk,format=raw,$write")
+        input=(-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+               -device usb-tablet,bus=xhci.0)
+        if [[ ${VM_CPU_TABLE:-1} == 1 ]]; then
+            input+=(-acpitable "file=$OUT/boot/cpu.aml")
+        fi
+        if [[ ${VIRTUAL_LAN:-0} == 1 ]]; then
+            input+=(-netdev user,id=lan,restrict=on -device virtio-net-pci,netdev=lan,romfile=)
+        fi
+        case ${STORAGE:=nvme} in
+            nvme) storage+=(-device nvme,drive=base,serial=ryxunx-vm,bootindex=2) ;;
+            ahci) storage+=(-device ide-hd,drive=base,bus=ide.0,bootindex=2) ;;
+            *) echo "STORAGE must be nvme or ahci" >&2; exit 2 ;;
+        esac ;;
+    *) echo "SYSTEM must be update or recovery" >&2; exit 2 ;;
+esac
 "$OUT/inspect-xnu" "$kc"
 temp=$(mktemp -d "$OUT/boot/vm.XXXXXX")
 trap 'rm -rf -- "$temp"' EXIT
+if [[ $SYSTEM == recovery && ${BLANK_TARGET:-0} == 1 ]]; then
+    truncate -s 96G "$temp/test-target.raw"
+    storage+=(-drive "if=none,format=raw,id=target,file=$temp/test-target.raw"
+              -device nvme,drive=target,serial=ryxunx-target,bootindex=3)
+fi
+case ${PANEL:=gpd60} in
+    gpd) display=VGA,vgamem_mb=32,romfile=,edid=on,xres=2560,yres=1600,refresh_rate=144000 ;;
+    gpd60) display=VGA,vgamem_mb=32,romfile=,edid=on,xres=2560,yres=1600,refresh_rate=60000 ;;
+    default) display=VGA,vgamem_mb=32,romfile= ;;
+    *) echo "PANEL must be gpd, gpd60 or default" >&2; exit 2 ;;
+esac
+case ${VCPUS:=1} in
+    1|2|4|6|8|12|24) ;;
+    *) echo "Unsupported CPU count" >&2; exit 2 ;;
+esac
+[[ $SYSTEM == recovery || $VCPUS == 1 ]] || { echo "The update test is single CPU" >&2; exit 2; }
 case ${CPU_PROFILE:=host} in
     host) cpu=host; accel=kvm ;;
     intel) cpu=Skylake-Client; accel=tcg ;;
@@ -18,19 +69,57 @@ case ${CPU_PROFILE:=host} in
     intel-kvm) cpu=Skylake-Client,vendor=GenuineIntel,vmware-cpuid-freq=on,+invtsc,-hle,-rtm,-pcid; accel=kvm ;;
     *) echo "CPU_PROFILE must be host, intel or intel-kvm" >&2; exit 2 ;;
 esac
-log="$OUT/boot/$CPU_PROFILE.log"
-# No host storage or network. The modules are private RAM copies.
+case ${FIRMWARE:=ovmf} in
+    ovmf)
+        esp="$temp/boot.fat"
+        truncate -s 512M "$esp"
+        mkfs.fat -F32 "$esp"
+        mmd -i "$esp" ::/EFI ::/EFI/BOOT
+        mcopy -i "$esp" "$OUT/boot/BOOTX64.EFI" ::/EFI/BOOT/
+        mcopy -i "$esp" "$kc" ::kernel
+        if [[ $SYSTEM == update ]]; then
+            mcopy -i "$esp" "$rd" ::ramdisk
+        else
+            mcopy -i "$esp" "$MEDIA/BaseSystem.uuid" ::volume
+        fi
+        # Pass the same disposable VM identity to QEMU and /efi/platform.
+        vmid=$(python3 -c 'import sys, uuid; u=uuid.uuid4(); open(sys.argv[1], "wb").write(u.bytes_le); print(u)' "$temp/vmid")
+        mcopy -i "$esp" "$temp/vmid" ::vmid
+        cp "$ROOT/usr/share/OVMF/OVMF_VARS_4M.fd" "$temp/vars.fd"
+        firmware=(-drive "if=pflash,format=raw,readonly=on,file=$ROOT/usr/share/OVMF/OVMF_CODE_4M.fd"
+                  -drive "if=pflash,format=raw,file=$temp/vars.fd"
+                  -drive "if=none,format=raw,file=$esp,id=esp,readonly=on"
+                  -device virtio-blk-pci,drive=esp,romfile=,bootindex=1
+                  -device "$display" -uuid "$vmid"
+                  -global ICH9-LPC.disable_s3=1)
+        ;;
+    bios)
+        firmware=(-bios "$ROOT/usr/share/seabios/bios-256k.bin"
+                  -device "VGA,romfile=$ROOT/usr/share/seabios/vgabios-stdvga.bin"
+                  -kernel "$OUT/boot/ryxunx.elf" -initrd "$kc,$rd")
+        ;;
+    *) echo "FIRMWARE must be ovmf or bios" >&2; exit 2 ;;
+esac
+log=$(mktemp "$OUT/boot/$CPU_PROFILE-$FIRMWARE-$SYSTEM-${STORAGE:-ram}-$PANEL.XXXXXX.log")
+echo "Private serial log $log"
+# Only the VM-owned media above. If enabled, SLIRP is isolated.
 rc=0
 timeout -k 5 "${SECONDS_LIMIT:-30}" qemu-system-x86_64 -nodefaults -no-user-config \
-    -machine "q35,accel=$accel" -m 3072 -smp 1 -cpu "$cpu" -no-reboot \
-    -name "ryxunx | Intel Tahoe KC | $accel" -display gtk,zoom-to-fit=on \
-    -L "$ROOT/usr/share/qemu" -bios "$ROOT/usr/share/seabios/bios-256k.bin" \
-    -device "VGA,romfile=$ROOT/usr/share/seabios/vgabios-stdvga.bin" \
+    -machine "q35,accel=$accel" -m 6144 -smp "$VCPUS" -cpu "$cpu" -no-reboot \
+    -name "ryxunx | Intel Tahoe $SYSTEM | $CPU_PROFILE | $FIRMWARE" -display gtk,zoom-to-fit=on \
+    -L "$ROOT/usr/share/qemu" "${firmware[@]}" "${storage[@]}" "${input[@]}" \
     -serial stdio -monitor none -qmp "unix:$temp/monitor,server=on,wait=off" \
-    -kernel "$OUT/boot/ryxunx.elf" -initrd "$kc,$rd" \
     2>&1 | python3 boot/observe.py "$temp" "$kc" | tee "$log" || rc=$?
 echo "QEMU exit $rc"
-if grep -qiE 'panic\(|panic:|kernel panic' "$log"; then echo 'XNU panic' >&2; exit 1; fi
-grep -q 'Darwin Kernel Version' "$log" || { echo 'No Darwin boot banner' >&2; exit 1; }
-echo 'Darwin banner observed. User space and the Linux integration require independent verification.'
+if grep -aqiE 'panic\(|panic:|kernel panic' "$log"; then echo 'XNU panic' >&2; exit 1; fi
+grep -aq 'Darwin Kernel Version' "$log" || { echo 'No Darwin boot banner' >&2; exit 1; }
+if grep -aq 'hello, launchd' "$log"; then
+    echo 'Apple launchd started in the standalone kernel VM.'
+    if grep -aq 'Successfully spawned WindowServer\[' "$log"; then
+        echo 'WindowServer spawned. Check the actual display and input separately.'
+    fi
+else
+    echo 'No launchd startup observed' >&2
+    exit 1
+fi
 if [[ $rc != 0 ]]; then exit "$rc"; fi

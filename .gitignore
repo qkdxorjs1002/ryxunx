@@ -4,6 +4,18 @@
 /private/
 /logs/
 *.img
+*.apfs
+*.zip
+*.raw
+*.efi
+*.fd
+*.fat
+*.png
+*.ppm
+*.uuid
+*.iso
+*.vhd*
+*.dylib
 *.qcow2
 *.dmg
 *.tar*
@@ -22,5 +34,6 @@
 *.elf
 *.aml
 kernel.development*
+kernel.compile-check*
 __pycache__/
 .DS_Store

@@ -13,3 +13,4 @@ cc "${flags[@]}" -c boot/loader.c -o "$OUT/boot/loader.o"
 cc "${flags[@]}" -c boot/entry.S -o "$OUT/boot/entry.o"
 cc "${flags[@]}" -c "$OUT/xnu-ko/macho.c" -o "$OUT/boot/macho.o"
 ld -m elf_i386 -T boot/layout.ld -o "$OUT/boot/ryxunx.elf" "$OUT/boot/"{entry,loader,macho}.o
+ROOT=${ROOT:-/} bash boot/efi-build.sh

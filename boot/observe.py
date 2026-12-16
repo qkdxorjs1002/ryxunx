@@ -3,9 +3,11 @@
 Only addresses of the guest kernel's own exported diagnostics are inspected.
 """
 import bisect
+import os
 import re
 import struct
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -48,20 +50,34 @@ def symbols(path):
                 yield name, addr
 
 
+def read_word(monitor, table, name, size="g"):
+    if name not in table:
+        return None
+    raw = monitor.run("human-monitor-command", **{"command-line":f"x /1{size}x {table[name]:#x}"})
+    match = re.search(r":\s+0x([0-9a-f]+)", raw)
+    return int(match[1], 16) if match else None
+
+
+def milestones(monitor, table):
+    fields = {"ticks": ("_sched_tick", "w"), "tasks": ("_tasks_count", "w"),
+              "cpus": ("_real_ncpus", "w"), "uuid": ("_gIOPlatformUUIDAndSerialDone", "b"),
+              "tsc": ("_tscFreq", "g"), "rootdev": ("_rootdev", "w")}
+    status = {label: read_word(monitor, table, *key) for label, key in fields.items()}
+    vp = read_word(monitor, table, "_rootvp")
+    if vp is not None:
+        status["rootvp"] = int(vp != 0)
+    values = " ".join(f"{k}={v}" for k, v in status.items() if v is not None)
+    if values:
+        print("RX STATE", values, flush=True)
+
+
 def read_debug(monitor, table):
     def hmp(cmd):
         return monitor.run("human-monitor-command", **{"command-line":cmd})
 
-    def word(name):
-        if name not in table:
-            return 0
-        raw = hmp(f"x /1gx {table[name]:#x}")
-        match = re.search(r":\s+0x([0-9a-f]+)", raw)
-        return int(match[1], 16) if match else 0
-
     # Only read the bounded, early-boot log in this VM. No RAM snapshot.
-    base = word("_debug_buf_base")
-    ptr = word("_debug_buf_ptr")
+    base = read_word(monitor, table, "_debug_buf_base") or 0
+    ptr = read_word(monitor, table, "_debug_buf_ptr") or 0
     if not (0xffff800000000000 <= base < ptr and ptr-base <= 0x100000):
         return
     start = max(base, ptr-4096)
@@ -76,7 +92,8 @@ def follow(folder, path):
     table = dict(symbols(path))
     addrs = sorted((a, s) for s, a in table.items())
     monitor = Monitor(folder)
-    for delay in (1, 3, 6):
+    capture = os.environ.get("RX_FRAME_DIR")
+    for delay in (1, 3, 6, 15, 20, 30, 45, 60, 120, 180):
         time.sleep(delay)
         regs = monitor.run("human-monitor-command", **{"command-line":"info registers"})
         ip = re.search(r"(?:RIP|EIP)=([0-9a-fA-F]+)", regs)
@@ -87,7 +104,38 @@ def follow(folder, path):
             if idx >= 0 and pc-addrs[idx][0] < 65536:
                 location = f"{addrs[idx][1]}+{pc-addrs[idx][0]:#x}"
             print("RX CPU", location, "mode=" + ("long" if pc>>32 else "early"), flush=True)
-    read_debug(monitor, table)
+            if pc >> 32:
+                milestones(monitor, table)
+        if delay == 6:
+            read_debug(monitor, table)
+        if os.environ.get("RX_POINTER") == "1" and delay in (15, 20, 30, 45, 60, 120):
+            pointers = monitor.run("query-mice")
+            absolute = any(item["current"] and item["absolute"] for item in pointers)
+            if absolute:
+                x = 8000 if delay in (15, 30, 60) else 24000
+                monitor.run("input-send-event", events=[
+                    {"type": "abs", "data": {"axis": "x", "value": x}},
+                    {"type": "abs", "data": {"axis": "y", "value": 16000}}])
+                print("RX POINTER submitted", x, flush=True)
+                time.sleep(.25)
+            else:
+                print("RX POINTER tablet not active", flush=True)
+        if capture and delay >= 6:
+            # Opt-in for this isolated VM only. Never include frames in diagnostics.
+            with tempfile.NamedTemporaryFile(dir=capture, suffix=".png", delete=False) as frame:
+                try:
+                    monitor.run("screendump", filename=frame.name, format="png")
+                    print("RX FRAME", Path(frame.name).name, flush=True)
+                except RuntimeError:
+                    Path(frame.name).unlink(missing_ok=True)
+                    print("RX FRAME unavailable", flush=True)
+
+
+def observe(folder, path):
+    try:
+        follow(folder, path)
+    except (OSError, ValueError, RuntimeError, struct.error) as exc:
+        print("RX OBSERVER", type(exc).__name__, flush=True)
 
 
 def main():
@@ -96,7 +144,7 @@ def main():
         sys.stdout.buffer.write(raw)
         sys.stdout.buffer.flush()
         if raw.startswith(b"Handing CPU") and observer is None:
-            observer = threading.Thread(target=follow, args=(Path(sys.argv[1]), Path(sys.argv[2])), daemon=True)
+            observer = threading.Thread(target=observe, args=(Path(sys.argv[1]), Path(sys.argv[2])), daemon=True)
             observer.start()
 
 
