@@ -426,9 +426,11 @@ def report(vm=None, extra=(), local_only=False):
             logs.append(log_record("test-directory","missing",""))
     for p in extra:
         logs.append(from_file(p,"manual"))
-    status, rev = command(["git","rev-parse","--verify","HEAD"],cwd=ROOT,timeout=3)
-    rev = rev.strip()
-    if status != "ok" or not re.fullmatch(r"[a-f0-9]{40}", rev):
+    rev=read(ROOT/"REVISION",64)
+    if not rev and (ROOT/".git").exists():
+        status, raw = command(["git","rev-parse","--verify","HEAD"],cwd=ROOT,timeout=3)
+        rev = raw.strip() if status=="ok" else None
+    if not re.fullmatch(r"[a-f0-9]{40}", rev or ""):
         rev = None
     return {"schema":1,"time_utc":datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "source_revision":rev,"system":host,"evidence":logs}
