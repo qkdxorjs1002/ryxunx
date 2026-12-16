@@ -4,7 +4,10 @@ on:
   push:
     branches: [main]
     paths:
-      - 'mac/**'
+      - 'mac/check.m'
+      - 'mac/ci.sh'
+      - 'mac/test.sh'
+      - 'mac/graphics.sh'
       - 'host/venus-intel.patch'
       - 'sources.env'
       - '.github/workflows/tahoe.yml'
@@ -25,7 +28,7 @@ jobs:
           test "$(sw_vers -productVersion | cut -d. -f1)" = 26
           echo "::notice title=Platform::$(sw_vers -productVersion) $(uname -m) $(xcrun --sdk macosx --show-sdk-version)"
       - name: Run AppKit and probe Metal on the runner
-        run: bash mac/test.sh --probe
+        run: bash mac/ci.sh AppKit bash mac/test.sh --probe
       - name: Compile the x86_64 Metal plugin
         if: ${{ !cancelled() }}
-        run: bash mac/graphics.sh --compile
+        run: bash mac/ci.sh Graphics bash mac/graphics.sh --compile

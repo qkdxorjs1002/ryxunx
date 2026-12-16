@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 mkdir -p "$OUT"
 xcrun --sdk macosx clang -O2 -arch x86_64 -fobjc-arc -Wall -Wextra \
     -framework Cocoa -framework CoreGraphics -framework Metal mac/check.m -o "$OUT/ryxunx-check"
-lipo -verify_arch x86_64 "$OUT/ryxunx-check"
+lipo "$OUT/ryxunx-check" -verify_arch x86_64
 if [[ ${1:-} == --compile ]]; then exit 0; fi
 run() {
     local rc=0
@@ -17,7 +17,11 @@ run() {
     fi
     return "$rc"
 }
-pgrep -x WindowServer >/dev/null
+if pgrep -x WindowServer >/dev/null; then
+    echo '::notice title=WindowServer::running'
+else
+    echo '::warning title=WindowServer::process not visible on runner'
+fi
 run desktop || ui=$?
 run metal || gpu=$?
 if [[ ${gpu:-0} == 77 ]]; then

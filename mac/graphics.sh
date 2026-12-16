@@ -15,7 +15,7 @@ flags=(-arch x86_64 -O2 -std=c++20 -fobjc-arc -isysroot "$sdk"
     -F"$sdk/System/Library/PrivateFrameworks" -I"$src/xnu-m2v-bridge/include" -I"$plugin")
 sed 's/\.aarch64\.json/.x86_64.json/g' "$plugin/XnuCpuMetalPlugin.mm" > "$out/plugin.mm"
 xcrun clang++ "${flags[@]}" -c "$out/plugin.mm" -o "$out/plugin.o"
-lipo -verify_arch x86_64 "$out/plugin.o"
+lipo "$out/plugin.o" -verify_arch x86_64
 if [[ ${1:-} == --compile ]]; then exit 0; fi
 
 # Preserve upstream's source tree and pin dependencies independently of
@@ -56,7 +56,7 @@ cp -L deps/lib/libvulkan.1.dylib "$fw/"
 cp driver/lib/libvulkan_virtio.dylib "$fw/"
 for lib in "$fw"/*.dylib; do
     chmod u+w "$lib"
-    lipo -verify_arch x86_64 "$lib"
+    lipo "$lib" -verify_arch x86_64
     install_name_tool -id "@rpath/$(basename "$lib")" "$lib"
     codesign --force -s - "$lib"
 done
