@@ -8,6 +8,7 @@ on:
       - 'mac/ci.sh'
       - 'mac/test.sh'
       - 'mac/graphics.sh'
+      - 'mac/load-graphics.m'
       - 'host/venus-intel.patch'
       - 'sources.env'
       - '.github/workflows/tahoe.yml'
@@ -32,3 +33,21 @@ jobs:
       - name: Compile the x86_64 Metal plugin
         if: ${{ !cancelled() }}
         run: bash mac/ci.sh Graphics bash mac/graphics.sh --compile
+  bundle:
+    name: Link and load the Intel Metal bundle
+    runs-on: macos-26-intel
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify Intel toolchain
+        run: |
+          test "$(uname -m)" = x86_64
+          cargo --version
+          command -v ninja || brew install ninja
+          command -v cmake || brew install cmake
+          command -v uv || brew install uv
+          command -v glslangValidator || brew install glslang
+      - name: Load the private build without installing it
+        run: bash mac/ci.sh MetalBundle bash mac/graphics.sh

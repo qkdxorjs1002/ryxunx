@@ -46,6 +46,9 @@ cmake --build loader --target install
 mkdir gpu
 cp -R "$repo/upstream/gpu/venus" "$repo/upstream/gpu/xnu-drm" gpu/
 patch -s -f -d gpu/venus -p1 < "$repo/host/venus-intel.patch"
+mkdir mesa
+curl -fLSs --retry 3 https://archive.mesa3d.org/mesa-26.3.1.tar.xz -o mesa/mesa-26.3.1.tar.xz
+echo "4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961  mesa/mesa-26.3.1.tar.xz" | shasum -a 256 -c -
 W="$work/mesa" OUT="$work/driver" bash gpu/venus/build-darwin.sh
 bundle=$work/XnuCpuMetal.bundle
 fw=$bundle/Contents/Frameworks
@@ -72,4 +75,7 @@ xcrun clang++ -arch x86_64 -bundle -isysroot "$sdk" -F"$sdk/System/Library/Priva
     -framework IOGPU -o "$bundle/Contents/MacOS/XnuCpuMetal"
 codesign --force -s - "$bundle"
 codesign --verify --deep --strict "$bundle"
+xcrun clang -arch x86_64 -fobjc-arc -Wall -Wextra -Werror -framework Foundation \
+    "$repo/mac/load-graphics.m" -o "$work/load-graphics"
+"$work/load-graphics" "$bundle"
 echo "Intel bundle built in $bundle"
