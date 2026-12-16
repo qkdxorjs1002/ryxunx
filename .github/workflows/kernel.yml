@@ -1,6 +1,11 @@
 name: Intel XNU
 on:
   workflow_dispatch:
+    inputs:
+      recipient:
+        description: Optional age X25519 public recipient for a one-day encrypted open XNU test build
+        required: false
+        type: string
   push:
     branches: [main]
     paths:
@@ -36,3 +41,21 @@ jobs:
           command -v cmake || brew install cmake
       - name: Build the X86_64 DEVELOPMENT kernel
         run: bash mac/ci.sh XNU bash mac/kernel.sh
+      - name: Seal only the open source kernel for the requesting test machine
+        if: github.event_name == 'workflow_dispatch' && inputs.recipient != ''
+        env:
+          RX_RECIPIENT: ${{ inputs.recipient }}
+        run: |
+          set -euo pipefail
+          command -v age || brew install age
+          bash mac/seal.sh build/intel/kernel.compile-check "$RUNNER_TEMP/ryxunx-xnu.age"
+      - name: Retain encrypted kernel for one day
+        if: github.event_name == 'workflow_dispatch' && inputs.recipient != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ryxunx-xnu-${{ github.sha }}
+          path: ${{ runner.temp }}/ryxunx-xnu.age
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+          include-hidden-files: false
