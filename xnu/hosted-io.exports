@@ -1,0 +1,6 @@
+_linux64_disk_rw
+_linux64_disk_size
+_linux64_disk_sync
+_linux64_input_read
+_linux64_net_recv
+_linux64_net_send
