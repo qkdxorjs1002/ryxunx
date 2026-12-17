@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: GPL-2.0-only
+from pathlib import Path
+import plistlib
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from mac import kdk
+
+
+def macho(kind=2, arch=0x1000007, count=0, size=0):
+    return struct.pack("<8I", 0xfeedfacf, arch, 3, kind, count, size, 0, 0)
+
+
+def collection(entries):
+    vectors = []
+    start = 4096
+    for i, key in enumerate(entries):
+        data = (key.encode() + b"\0")
+        data = data.ljust((len(data)+7)&~7, b"\0")
+        vectors.append(struct.pack("<IIQQII", 0x80000035, 32+len(data),
+                                   0x100000+i*4096, start+i*32, 32, 0)+data)
+    commands = b"".join(vectors)
+    return (macho(12, count=len(entries), size=len(commands))+commands).ljust(start,b"\0") + \
+        macho()*len(entries)
+
+
+class KDKTests(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.tmp = Path(d.name).resolve()
+        self.kit = self.tmp/"KDK_26.5_25F100.kdk"
+        self.reference = self.kit/"System/Library/Kernels/kernel.development"
+        self.reference.parent.mkdir(parents=True)
+        self.data = macho()+b"Darwin Kernel Version 25.5.0: DATE; root:xnu-12377.121.6~1/DEVELOPMENT_X86_64"
+        self.reference.write_bytes(self.data)
+
+    def test_kit_source_and_cpu(self):
+        self.assertEqual(kdk.choose(None, self.tmp),(self.kit,"25F100"))
+        self.assertEqual(kdk.kit_kernel(self.kit),self.reference)
+        for bad in (self.data.replace(b"121.6",b"161.15"), self.data.replace(b"25.5",b"25.6"),
+                    macho(arch=0x100000c)+self.data[32:]):
+            with self.subTest(bad=bad[:12]), self.assertRaises(ValueError):
+                self.reference.write_bytes(bad)
+                kdk.kit_kernel(self.kit)
+
+    def test_fat_arch_ranges(self):
+        fat = struct.pack(">7I", 0xcafebabe, 1, 0x1000007, 3, 32, len(self.data), 0)+b"\0"*4
+        self.assertEqual(kdk.intel_slice(fat+self.data),self.data)
+        with self.assertRaises(ValueError):
+            kdk.intel_slice(fat+self.data[:-1])
+
+    def test_volume_match(self):
+        info = self.tmp/"System/Library/CoreServices/SystemVersion.plist"
+        info.parent.mkdir(parents=True)
+        (self.tmp/"System/Library/Extensions").mkdir()
+        info.write_bytes(plistlib.dumps({"ProductVersion":"26.5","ProductBuildVersion":"25F100"}))
+        kdk.check_volume(self.tmp, "25F100")
+        with self.assertRaises(ValueError):
+            kdk.check_volume(self.tmp, "25G429")
+
+    def test_headers_are_resolved_by_group(self):
+        base = self.tmp/"extra"
+        (base/"TrustCache").mkdir(parents=True)
+        (base/"TrustCache/API.h").touch()
+        self.assertEqual(kdk.headers(self.kit,base), {"TrustCache":base/"TrustCache"})
+
+    def test_fileset_payloads(self):
+        p = self.tmp/"temp.kc"
+        valid = collection(kdk.NEEDED)
+        p.write_bytes(valid)
+        self.assertEqual(kdk.collection_ids(p),set(kdk.NEEDED))
+        for bad in (valid[:-1], collection(("duplicate","duplicate")), valid[:12],
+                    valid.replace(b"\xcf\xfa\xed\xfe", bytes(4))):
+            p.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                kdk.collection_ids(p)
+
+    def test_collection_is_local_only(self):
+        cmd = kdk.command(self.kit,self.tmp/"System Root",self.reference,self.tmp/"out")
+        self.assertEqual(cmd[:2],["/usr/bin/kmutil","create"])
+        self.assertEqual(cmd[cmd.index("--volume-root")+1],str(self.tmp/"System Root"))
+        self.assertIn("--authentication",cmd)
+        self.assertNotIn("--no-authorization",cmd)
+        self.assertNotIn("--allow-missing-kdk",cmd)
+        for option in ("--boot-path","--system-path"):
+            self.assertEqual(Path(cmd[cmd.index(option)+1]).parent,self.tmp/"out")
+
+    @unittest.skipUnless(sys.platform=="darwin","Check actual installed kmutil on Mac")
+    def test_installed_kmutil_options(self):
+        # Only ask the tool about its options. Never use the CI machine's
+        # boot volume for a kernel build.
+        cmd = kdk.command(self.kit,self.tmp/"root",self.reference,self.tmp/"out")
+        help_text = subprocess.check_output(["/usr/bin/kmutil","create","--help"],
+                                            text=True,stderr=subprocess.STDOUT)
+        for arg in cmd:
+            if arg.startswith("--"):
+                self.assertIn(arg,help_text)
+
+
+if __name__ == "__main__":
+    unittest.main()

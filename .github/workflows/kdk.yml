@@ -1,0 +1,26 @@
+name: Intel KDK script checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'mac/kdk.py'
+      - 'mac/Check-KDK.command'
+      - 'tests/test_kdk.py'
+      - '.github/workflows/kdk.yml'
+permissions:
+  contents: read
+jobs:
+  cli:
+    runs-on: macos-26-intel
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check Intel kmutil arguments without building a host collection
+        run: |
+          test "$(uname -m)" = x86_64
+          bash -n mac/Check-KDK.command
+          python3 mac/kdk.py --help
+          bash mac/ci.sh KDK python3 -m unittest discover -s tests -p 'test_kdk.py' -v

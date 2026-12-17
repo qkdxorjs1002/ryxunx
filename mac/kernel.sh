@@ -8,6 +8,10 @@ source sources.env
 [[ $(uname -s) == Darwin ]] || { echo 'Requires a Mac with Xcode 26' >&2; exit 2; }
 : "${OUT:=$PWD/build}"
 : "${JOBS:=4}"
+if [[ -n ${KDKROOT:-} ]]; then
+    [[ -d "$KDKROOT/System/Library" && ${GITHUB_ACTIONS:-} != true ]] ||
+        { echo 'KDK builds are local only. Set KDKROOT to a valid kit.' >&2; exit 2; }
+fi
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 export XNU_SRC=${XNU_SRC:-$OUT/xnu}
@@ -74,6 +78,7 @@ export RC_DARWIN_KERNEL_VERSION=25.5.0
 args=(SDKROOT="$sdk" SDKROOT_RESOLVED="$sdk" HOST_SDKROOT_RESOLVED="$source_sdk"
       SDKVERSION="$version" PLATFORMPATH="$platform" PLATFORM=MacOSX ARCH_CONFIGS=X86_64
       KERNEL_CONFIGS=DEVELOPMENT DO_CTFMERGE=0 BUILD_WERROR=0)
+if [[ -n ${KDKROOT:-} ]]; then args+=("KDKROOT=$KDKROOT"); fi
 make -C src -j"$JOBS" "${args[@]}" installhdrs
 ditto src/BUILD/dst "$sdk"
 xcodebuild -project libdispatch/libdispatch.xcodeproj -target libfirehose_kernel \
@@ -92,6 +97,17 @@ for dir in "$sdk/usr/local/include/kernel" "$sdk/usr/local/include/iBoot" "$priv
     if [[ -d $dir ]]; then sdkflags="$sdkflags -I$dir"; fi
 done
 if [[ -d $private/platform ]]; then platformflags="-I$private/platform"; fi
+if [[ -n ${KDKROOT:-} ]]; then
+    # The command-line INCFLAGS_* override make's defaults. Also restore
+    # the matching KDK paths from Apple's MakeInc.def when they exist.
+    framework="$KDKROOT/System/Library/Frameworks/Kernel.framework"
+    for dir in "$framework/PrivateHeaders" "$KDKROOT/System/Library/KernelSupport"; do
+        if [[ -d $dir ]]; then sdkflags="$sdkflags -I$dir"; fi
+    done
+    for dir in "$framework/Headers/platform" "$framework/PrivateHeaders/platform"; do
+        if [[ -d $dir ]]; then platformflags="$platformflags -I$dir"; fi
+    done
+fi
 make -C src -j"$JOBS" "${args[@]}" INCFLAGS_SDK="$sdkflags" INCFLAGS_PLATFORM="$platformflags"
 kernel="$work/src/BUILD/obj/DEVELOPMENT_X86_64/kernel.development"
 if [[ ! -f $kernel ]]; then

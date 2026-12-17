@@ -1,0 +1,107 @@
+# 별도 Mac에서 Intel Tahoe 커널 검사와 빌드
+
+이 작업은 파일만 만듭니다. 가상 머신, Mac의 부팅 설정, 시스템 볼륨, NVRAM과 보안 정책은
+변경하지 않습니다. 기존 시스템 디스크에 설치하는 명령도 포함하지 않습니다.
+
+## 어떤 버전을 준비하나요
+
+| 구성요소 | 기준 |
+|---|---|
+| 공개 XNU | [xnu-12377.121.6](https://github.com/apple-oss-distributions/xnu/tree/xnu-12377.121.6), Darwin 25.5.0 |
+| KDK | [Apple Developer 다운로드](https://developer.apple.com/download/all/)의 macOS 26.5용 Kernel Debug Kit. x86_64 커널이 있어야 합니다. |
+| 커널 모음의 대상 | KDK와 빌드 번호가 같은 Tahoe 26.5의 로컬 시스템 볼륨 |
+| 툴체인 | Xcode 26.x, macOS SDK 26.x, Python 3, Git, CMake, Ninja |
+| 결과 폴더 | 기본값 `~/ryxunx-build/intel-tahoe-…`. 실행할 때마다 새 폴더를 만듭니다. |
+
+[Apple의 XNU 빌드 안내](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/README.md)에
+따르면 Intel의 소스 컴파일 자체에는 KDK가 필수는 아닙니다. 이 프로젝트에서 KDK를
+사용하는 목적은 헤더와 참조 커널의 호환성 확인 및 `kmutil create`를 통한 개발용
+커널 모음 생성입니다. 26.7.4 복구 이미지의 커널 모음은 다른 빌드이므로 섞지 않습니다.
+
+## 1. 사전 점검
+
+터미널에서 저장소 루트로 이동한 뒤 실행합니다. Finder에서는
+`mac/Check-KDK.command`를 열 수 있습니다. 키트가 한 개면 자동 탐색합니다.
+
+```sh
+python3 mac/kdk.py check
+```
+
+키트가 여럿이거나 현재 Mac과 다른 시스템을 대상으로 하는 경우 실제 경로를 지정합니다.
+아래의 `25Fxxx`는 설치한 키트의 빌드 번호로 바꿉니다.
+
+```sh
+export KDKROOT=/Library/Developer/KDKs/KDK_26.5_25Fxxx.kdk
+python3 mac/kdk.py check --volume "/Volumes/Tahoe 26.5"
+```
+
+확인 항목은 참조 커널의 x86_64 슬라이스와 소스 태그, SDK, 빌드 도구, 대상의
+`SystemVersion.plist`와 확장 폴더입니다. 헤더는 그룹별로 표시합니다. 키트마다
+들어 있는 헤더가 다를 수 있으므로 빠진 항목은 같은 빌드의 정식 헤더로 보완합니다.
+
+## 2. 로컬 컴파일
+
+```sh
+python3 mac/kdk.py build
+```
+
+필요한 헤더를 별도 보유한 경우 `--headers /경로/헤더상위폴더`를 추가합니다.
+그 폴더 아래에서 `TrustCache/API.h`, `CoreEntitlements/V2/{API,Kernel}.h`,
+`CodeSignature/Entitlements.h`를 찾습니다. XNU의 make 처리에 공백이 섞이지 않도록
+KDK와 빌드 폴더에는 공백이 없는 경로를 사용합니다. 개발용 SDK 사본에만 변경을 적용합니다.
+
+`kernel.compile-check`는 이전 공개 TrustCache 헤더를 사용한 결과입니다. 소스 호환성과
+격리된 디스크 없는 초기 부팅 시험에만 사용하며 아래의 KDK 모음 입력으로 받지 않습니다.
+`kernel.development`가 생성돼도 사용자 공간까지 실행해 보기 전에는 호환성을 확정할 수 없습니다.
+
+## 3. 개발용 커널 모음
+
+```sh
+python3 mac/kdk.py collection --volume "/Volumes/Tahoe 26.5"
+```
+
+이미 직접 빌드하고 호환성을 확인한 Intel 개발 커널이 있으면
+`--kernel /경로/kernel.development`를 지정해 컴파일을 생략할 수 있습니다.
+별도 경로를 지정하지 않은 대상 볼륨은 현재 Mac의 `/`입니다. 이 경우에도 같은 버전과
+빌드가 맞아야 합니다. 결과 경로는 새 작업 폴더 아래 `collections`로 고정됩니다.
+
+Apple의 Intel 공개 XNU 안내에 따라 링크할 수 없는 AppleIntelTGLGraphicsFramebuffer는
+모음에서 제외합니다. Apple의 인증 검사를 켠 상태에서 유효한 KDK와 서명이 필요합니다.
+`kmutil`에서 거절하면 오류를 기록하고 중단합니다.
+
+성공 시 `BootKernelExtensions.kc`, `SystemKernelExtensions.kc`, `manifest.json`이
+생성됩니다. 검사기가 실제 Mach-O 멤버를 열어 커널·corecrypto·APFS가 모두 있는지
+확인합니다. 이 단계는 모음의 구조와 구성만 검사합니다. Apple의 안내는 부팅할 기기에서
+해당 커널 캐시를 만들도록 요구합니다. 별도 Mac의 결과를 다른 PC의 부팅용 파일로 단정하거나
+기존 설치본에 덮어쓰지 마세요.
+
+## Mac 자체의 UI와 그래픽 확인
+
+```sh
+bash mac/test.sh
+bash mac/graphics.sh --compile
+```
+
+첫 명령은 실제 로그인 세션에서 AppKit 창과 Finder·Dock을 확인하고 Metal 연산의
+4,194,304개 값을 비교합니다. 두 번째 명령은 Intel 그래픽 플러그인을 컴파일합니다.
+전체 번들 빌드는 Rust의 x86_64-apple-darwin 타깃과 Python 빌드 도구가 필요합니다.
+[러너 구성](../.github/workflows/tahoe.yml)과 `mac/ci-requirements.txt`를 참고해
+`bash mac/graphics.sh`를 실행합니다. 이 시험은 ryxunx 안에서 Radeon 가속이 동작한다는
+증거와 구분합니다.
+
+## 공개 소스 러너의 결과 수신
+
+`Intel XNU` 워크플로를 수동으로 실행할 때만 선택적으로 age 공개 수신자를 넣습니다.
+공개 수신자를 지정하면 직접 컴파일한 공개 커널 한 파일만 암호화해 하루간 저장합니다.
+일반 푸시와 공개 수신자 없는 실행은 결과 파일을 업로드하지 않습니다.
+KDK 파일, SDK, 설치 이미지, 개인 키는 Git이나 Actions에 넣지 마세요.
+
+암호화된 ZIP을 로컬에 받으면 해당 실행의 `Open XNU test kernel` 공지에 표시된
+SHA-256과 대조합니다. Linux에서 age가 설치된 경우 아래와 같이 복호화할 수 있습니다.
+
+```sh
+python3 tools/unseal.py "$ARCHIVE" --identity "$IDENTITY" \
+    --sha256 "$KERNEL_SHA256" --output "$HOME/ryxunx-lab/transfer/$RUN_ID"
+```
+
+개인 키 권한은 소유자만 읽을 수 있도록 제한합니다. 결과 파일을 다시 덮어쓰지 않습니다.
