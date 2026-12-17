@@ -36,7 +36,7 @@ Metal의 기본 동작을 확인할 수 있습니다. 별도 개발 도구가 �
 
 | 영역 | 실제로 확인한 동작 | 남은 검증 |
 |---|---|---|
-| Linux와 XNU | 별도 페이지 테이블에서 Darwin 25 PE, SecureDT, 콘솔, CPU·시계와 64MiB 부팅 메모리 초기화, 24개 CPU별 GS 전환, 예외·NMI 복귀 | XNU 스케줄러, BSD, 루트 볼륨, launchd까지 통합 |
+| Linux와 XNU | 별도 페이지 테이블에서 Darwin 25 PE, SecureDT, 콘솔, CPU·시계와 64MiB 부팅 메모리 초기화, 24개 CPU별 GS 전환, XNU의 커널 스택 전환과 예외·NMI 복귀 | Mach 실행 큐, BSD, 루트 볼륨, launchd까지 통합 |
 | 저장장치 | Darwin에서 Linux에 NVMe 크기·읽기·동기화 요청, 기본·백업 GPT 검사, Intel XnuDisk 오브젝트 빌드 | macOS의 IOStorageFamily 연결 및 APFS 루트 마운트 |
 | AMD 부팅 | 별도 VM에서 AMD 1Ah, 12코어·24스레드와 APIC 주소 32개, AVX-512 문맥 2,432바이트, 공개 공급자 등록과 커널 스레드 20개 | IOKit의 플랫폼 드라이버와 CPU 구동, Apple 확장을 포함한 일치하는 개발용 커널 모음 |
 | 실제 macOS | 독립 Intel VM에서 복구 시스템의 WindowServer, 디스크 유틸리티, 설치와 복원, 템플릿 이관 후 설치된 26.7.4의 일반 부팅 진입 | DSMOS 대기 해소, 로그인·데스크톱·앱, 반복 재부팅과 장시간 안정성 |
@@ -45,7 +45,11 @@ Metal의 기본 동작을 확인할 수 있습니다. 별도 개발 도구가 �
 | 그래픽 | Apple 컴파일러로 만든 자체 MSL을 변환해 XNU/FKI를 통해 Venus 명령을 제출하고 Radeon 890M에서 4,096,000개 계산값과 BGRA 픽셀 대조. 별도 원격 렌더링 경로에서 두 화면 출력 | macOS Metal 앱과 WindowServer에서 Radeon까지의 전체 경로, Venus의 WSL 공유 메모리 |
 | 화면·입력 | 두 방향의 2560×1600 논리 화면, 144Hz 가상 모드, 1920×1080 두 번째 출력, USB와 가상 터치 입력 | 실제 HDMI, HSX0324 패널, NVTK0603 터치, USB 절전 유지 |
 
-부팅을 구분해야 합니다. `check`의 Linux 테스트, `development`의 디스크 없는 개발 커널,
+최종 목표는 전원을 켜면 Linux가 내부에서 장치를 준비하고 XNU가 설치된 macOS를 시작해
+로그인 화면과 데스크톱을 처음으로 보여 주는 것입니다. Linux 로그인이나 수동 실행 과정 없이
+같은 부팅에서 이 경로가 이어져야 합니다.
+
+`check`의 Linux 테스트, `development`의 디스크 없는 개발 커널,
 `tahoe`의 복구 환경과 `tahoe-start`의 설치 시스템은 서로 다른 시험입니다. GitHub Actions의 Intel Mac에서
 실행한 Finder·Dock·AppKit·Metal 검사도 러너 자체에 대한 결과입니다.
 복구 화면이나 커널 배너 한 번만으로 실기 단계로 넘어가지 않습니다.
@@ -62,6 +66,10 @@ Metal의 기본 동작을 확인할 수 있습니다. 별도 개발 도구가 �
   corecrypto 등록은 별개입니다.
 - M4 Pro에서 KDK 26.5 25F71과 26.5 SDK로 빌드한 Intel 공개 커널도
   Linux VM에서 시험했습니다. Apple의 인증된 개발용 커널 모음은 아직 생성하지 못했습니다.
+- 설치본 26.7.4(25G429)는 Darwin 25.6.0, `xnu-12377.161.15.702.20~3/RELEASE_X86_64`입니다.
+  [Apple 공개 소스](https://github.com/apple-oss-distributions/xnu/tags)에서 확인한
+  `xnu-12377.121.6`과 버전이 다릅니다. KDK는 개발용 커널과 기호를 제공하며
+  이식에 필요한 해당 버전의 전체 XNU 소스는 별도로 확보해야 합니다.
 - 설치된 26.7.4를 기존 디스크에 기록하지 않는 임시 VM에서 240초 동안 관찰했습니다.
   AMD 24 vCPU에서는 EFI 인계 후 Darwin 배너가 나타나지 않았습니다.
   Intel 4 vCPU에서는 APFS 루트와 launchd가 확인된 뒤 DSMOS 등록 대기에서 멈췄습니다.

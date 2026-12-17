@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
 #ifndef RYXUNX_FKI_BOOT_H
 #define RYXUNX_FKI_BOOT_H
+#include "rx_thread.h"
 
 /* Same guest VAs in every VM run. These are not Linux linear pointers. */
 #define RX_CHANNEL 0xffffff0100000000
@@ -10,7 +11,7 @@
 #define RX_PLATFORM_DATA 8192
 #define RX_PLATFORM_SIZE (RX_PLATFORM_TEXT + RX_PLATFORM_CONST + RX_PLATFORM_DATA)
 #define RX_BOOT_SLOT 256
-#define RX_BOOT_VERSION 13
+#define RX_BOOT_VERSION 14
 #define RX_VIDEO_PA 0x1c000000
 #define RX_VIDEO_BYTES (2560 * 1600 * 4)
 #ifndef __ASSEMBLY__
@@ -20,7 +21,7 @@ enum rx_request {
     RX_REQUEST_BEGIN, RX_REQUEST_POWER, RX_REQUEST_GPT, RX_REQUEST_FINISHED,
     RX_REQUEST_PARK, RX_REQUEST_PARKED, RX_REQUEST_WAKE, RX_REQUEST_CHECK_DISK,
     RX_REQUEST_DEVICES, RX_REQUEST_BATTERY, RX_REQUEST_FRAME, RX_REQUEST_CHANNEL,
-    RX_REQUEST_DRM, RX_REQUEST_SUBMIT
+    RX_REQUEST_DRM, RX_REQUEST_SUBMIT, RX_REQUEST_THREAD_NMI
 };
 struct rx_boot_record {
     unsigned int version, length;
@@ -41,6 +42,8 @@ struct rx_boot_record {
     struct rx_battery battery;
     unsigned long long last_usable;
     unsigned long long session, wake_count;
+    struct rx_thread_stats threads;
+    unsigned long long nmi_ready, nmi_ack, nmi_cycles;
     unsigned char sector[512];
     unsigned char tree[2048];
 };

@@ -46,6 +46,11 @@ render_cycle() {
     echo "RX CHECK FKI Venus $workload cycle=$i"
     before_calls=$(cat "$params/drm_calls")
     before_bytes=$(cat "$params/drm_bytes")
+    if test -e /darwin-threads; then
+        before_jobs=$(cat "$params/thread_jobs")
+        before_waits=$(cat "$params/thread_waits")
+        before_switches=$(cat "$params/thread_switches")
+    fi
     timeout 45 /raster "$@" >/run/raster-log 2>&1 ||
         { cat /run/raster-log; exit 1; }
     cat /run/raster-log
@@ -54,6 +59,18 @@ render_cycle() {
     calls=$(($(cat "$params/drm_calls")-before_calls))
     bytes=$(($(cat "$params/drm_bytes")-before_bytes))
     test "$calls" -gt 0 && test "$bytes" -gt 0 || exit 1
+    if test -e /darwin-threads; then
+        jobs=$(cat "$params/thread_jobs")
+        waits=$(cat "$params/thread_waits")
+        switches=$(cat "$params/thread_switches")
+        # Each successful EXECBUFFER starts a new worker, waits once
+        # for the host service and finishes on the calling CPU.
+        test "$jobs" -eq "$((before_jobs+calls))"
+        test "$waits" -eq "$((before_waits+calls))"
+        test "$switches" -eq "$((before_switches+4*calls))"
+        test "$switches" -eq "$((2*(jobs+waits)))"
+        echo "RX PASS Darwin threads phase=venus jobs=$jobs waits=$waits switches=$switches"
+    fi
     grep -Eq "^RX DRM submitted calls=$calls bytes=$bytes fences=[1-9][0-9]*$" /run/raster-log
     if test "$workload" = metal; then
         grep -q '^msl-words .*matching=4096000 negative_control=4095999$' /run/raster-log

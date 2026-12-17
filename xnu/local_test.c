@@ -19,6 +19,34 @@ static cpu_data_t *cpu_datap(int n) { return cpu_data_ptr[n]; }
 static int get_cpu_number(void) { return selected->cpu_number; }
 static int get_cpu_phys_number(void) { return selected->cpu_phys_number; }
 #include "ryxunx_local.inc"
+#include "../linux/rx_thread.h"
+
+static void check_thread_metrics(void)
+{
+    struct rx_thread_stats s={.version=RX_THREAD_VERSION,.cpu=9,.saved_bytes=80,
+                              .stack_bytes=RX_THREAD_BYTES};
+    assert(!rx_thread_valid(&s,9,0));
+    for (unsigned i=1; i<=24; ++i) {
+        ++s.starts;
+        for (unsigned call=1; call<=14; ++call) {
+            ++s.yields;
+            s.switches+=2;
+            assert(rx_thread_progress(&s,9,i-(call==1),s.yields-1,s.switches-2,call==1,1));
+            assert(!rx_thread_valid(&s,9,0) && !rx_thread_valid(&s,10,1));
+        }
+        ++s.finishes;
+        s.switches+=2;
+        assert(rx_thread_progress(&s,9,i,s.yields,s.switches-2,0,0));
+        assert(!rx_thread_progress(&s,9,i,s.yields,s.switches,0,0));
+    }
+    assert(s.switches==720 && s.yields==336);
+    ++s.saved_bytes;
+    assert(!rx_thread_valid(&s,9,0));
+    s.saved_bytes=80;
+    s.yields=UINT64_MAX;
+    assert(!rx_thread_valid(&s,9,0));
+    puts("RX PASS XNU switch accounting, stale sequence, bad CPU, saved size and overflow");
+}
 
 static int bind(unsigned int cpu, unsigned int apic)
 {
@@ -27,6 +55,7 @@ static int bind(unsigned int cpu, unsigned int apic)
 
 int main(void)
 {
+    check_thread_metrics();
     assert(bind(MAX_CPUS,0) < 0 && bind(0,UINT32_MAX) < 0);
     for (unsigned int i=0;i<24;++i) {
         unsigned int id = i + 4*(i/8);

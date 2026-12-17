@@ -50,6 +50,9 @@ if [[ -n ${XNU_IMAGE:-} ]]; then
         if grep -Fqx '#define RX_HAS_LOCAL 1' "$OUT/modules/rx_linked.h"; then
             touch "$stage/darwin-local"
         fi
+        if grep -Fqx '#define RX_HAS_THREADS 1' "$OUT/modules/rx_linked.h"; then
+            touch "$stage/darwin-threads"
+        fi
     fi
     echo 'Private VM image includes a local XNU kernel. Do not distribute.'
 fi

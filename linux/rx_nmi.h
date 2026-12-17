@@ -10,6 +10,7 @@
 
 struct rx_nmi_probe {
 	struct m0_ctl *ctl;
+	u64 *started, *ack;
 	int target;
 	bool sent, done;
 	struct completion ready;
@@ -29,12 +30,12 @@ static int notrace rx_nmi_observer(unsigned int event, struct pt_regs *regs)
 	    raw_smp_processor_id() != p->target)
 		return NMI_DONE;
 	c = p->ctl;
-	if (!READ_ONCE(c->probe_ready) || READ_ONCE(c->probe_ack))
+	if (!READ_ONCE(*p->started) || READ_ONCE(*p->ack))
 		return NMI_DONE;
 	if (rdgsbase() == c->lin_gs && __read_cr3() == c->lin_cr3)
-		WRITE_ONCE(c->probe_ack, 1);
+		WRITE_ONCE(*p->ack, 1);
 	else
-		WRITE_ONCE(c->probe_ack, 2);
+		WRITE_ONCE(*p->ack, 2);
 	return NMI_HANDLED;
 }
 
@@ -45,11 +46,11 @@ static void rx_nmi_send(struct work_struct *work)
 
 	complete(&p->ready);
 	while (!READ_ONCE(p->done) && time_before(jiffies, until)) {
-		if (READ_ONCE(p->ctl->probe_ready)) {
+		if (READ_ONCE(*p->started)) {
 			unsigned long flags;
 
 			local_irq_save(flags);
-			if (smp_processor_id() != p->target && READ_ONCE(p->ctl->probe_ready)) {
+			if (smp_processor_id() != p->target && READ_ONCE(*p->started)) {
 				WRITE_ONCE(p->sent, true);
 				__apic_send_IPI_mask(cpumask_of(p->target), NMI_VECTOR);
 			}
@@ -70,6 +71,10 @@ static long rx_nmi_check(void *arg)
 	int peer = cpumask_next(p.target, cpu_online_mask);
 	u64 before = c->nmi_bounced;
 	int rc;
+#if RX_HAS_THREADS
+	struct rx_boot_record *r = w->channel.va + RX_BOOT_SLOT;
+	struct rx_io *io = w->channel.va + RX_IO_PAGE;
+#endif
 
 	if (peer >= nr_cpu_ids)
 		return 0;
@@ -77,9 +82,22 @@ static long rx_nmi_check(void *arg)
 		return -ENODEV;
 	descriptor_tables(c);
 	c->for_cr3 = virt_to_phys(w->root);
+#if RX_HAS_THREADS
+	if (r->request != RX_REQUEST_FINISHED)
+		return -EBUSY;
+	c->mode = 1;
+	memset(io, 0, sizeof(*io));
+	r->request = RX_REQUEST_THREAD_NMI;
+	p.started = &r->nmi_ready;
+	p.ack = &r->nmi_ack;
+	r->nmi_cycles = (u64)tsc_khz * 150;
+#else
 	c->mode = M0_MODE_SPIN;
 	c->spin_cycles = (u64)tsc_khz * 150;
-	c->probe_ready = c->probe_ack = 0;
+	p.started = &c->probe_ready;
+	p.ack = &c->probe_ack;
+#endif
+	*p.started = *p.ack = 0;
 	init_completion(&p.ready);
 	INIT_WORK(&p.sender, rx_nmi_send);
 	rc = register_nmi_handler(NMI_LOCAL, rx_nmi_observer, 0, "ryxunx-vm-probe");
@@ -94,9 +112,13 @@ static long rx_nmi_check(void *arg)
 	WRITE_ONCE(armed_nmi, NULL);
 	unregister_nmi_handler(NMI_LOCAL, "ryxunx-vm-probe");
 	c->mode = M0_MODE_NOP;
-	if (rc || !p.sent || c->probe_ack != 1 || c->nmi_bounced <= before || c->probe_ready) {
+#if RX_HAS_THREADS
+	if (!rc && (r->request != RX_REQUEST_FINISHED || io->state != RX_IO_COMPLETE))
+		rc = -EPROTO;
+#endif
+	if (rc || !p.sent || *p.ack != 1 || c->nmi_bounced <= before || *p.started) {
 		pr_err("ryxunx: NMI probe failed sent=%u ack=%llu bounced=%llu status=%llu rc=%d\n",
-		       p.sent, c->probe_ack, c->nmi_bounced - before, c->status, rc);
+		       p.sent, *p.ack, c->nmi_bounced - before, c->status, rc);
 		return -EIO;
 	}
 	nmi_roundtrips++;

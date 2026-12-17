@@ -36,6 +36,8 @@ RULES = {
     "linux.xnu_machine_error": r"ryxunx: CPU validation failed",
     "linux.darwin_ram": r"^RX PASS Darwin RAM pages=16384 free=15869 large=512 checks=[1-9]\d{0,2} wake=[012]$",
     "linux.darwin_ram_error": r"ryxunx: Darwin RAM validation failed \(-?\d{1,6}\)",
+    "linux.darwin_threads": (r"^RX PASS Darwin threads phase=(?:boot|resume[12]|network|venus) "
+                             r"jobs=([1-9][0-9]{0,7}) waits=([1-9][0-9]{0,7}) switches=([1-9][0-9]{0,8})$"),
     "linux.darwin_gs": r"^RX PASS Darwin GS cpus=([1-9]\d{0,2}) checks=\d{1,3} traps=\1 visits=\d{1,8} wake=[012]$",
     "linux.nmi_roundtrip": r"^RX PASS FKI NMI private-GS Linux-GS private-GS$",
     "linux.nmi_error": r"ryxunx: NMI probe failed ",
@@ -240,7 +242,17 @@ def classify(data):
                 if m and int(m[1]) <= maximum:
                     observations[key] = int(m[1])
         for key, pattern in PATTERNS:
-            if pattern.search(line):
+            match = pattern.search(line)
+            if match:
+                if key == "linux.darwin_threads":
+                    jobs, waits, switches = map(int, match.groups())
+                    if switches != 2 * (jobs + waits):
+                        break
+                    # A module reload starts a fresh series. Keep the high
+                    # water mark without retaining IDs or register values.
+                    if switches > observations.get("darwin_thread_switches", 0):
+                        observations.update(darwin_thread_switches=switches,
+                                            darwin_thread_jobs=jobs, darwin_thread_waits=waits)
                 counts[key] += 1
                 event = {"line": line_number, "event": key}
                 if key in FAILURES and not first_issue:

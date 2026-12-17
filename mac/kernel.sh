@@ -105,6 +105,8 @@ cp xnu/ryxunx_memory.inc linux/rx_memory.h "$work/src/osfmk/i386/"
 printf '\n#include "ryxunx_memory.inc"\n' >> "$work/src/osfmk/i386/i386_vm_init.c"
 cp xnu/ryxunx_local.inc "$work/src/osfmk/i386/"
 printf '\n#include "ryxunx_local.inc"\n' >> "$work/src/osfmk/i386/mp_desc.c"
+cp xnu/ryxunx_thread.inc linux/rx_thread.h "$work/src/osfmk/i386/"
+printf '\n#include "ryxunx_thread.inc"\n' >> "$work/src/osfmk/i386/pcb.c"
 cp xnu/ryxunx_io.h xnu/ryxunx_io.c upstream/xnu-patches/include/linux64_abi.h "$work/src/osfmk/i386/"
 cp xnu/ryxunx_power.c linux/rx_battery.h "$work/src/osfmk/i386/"
 patch -f -F 0 -p1 -d "$work/src" < xnu/hosted-io.patch
@@ -183,7 +185,8 @@ lipo "$kernel" -verify_arch x86_64
 xcrun nm -j "$kernel" >"$work/symbols"
 for sym in _rx_fki_cpu_init _rx_fki_clock_init _rx_fki_console_write _rx_fki_io_activate _rx_fki_battery_publish \
            _rx_fki_memory_init _pmap_free_pages _pmap_valid_page _pmap_next_page _pmap_next_page_hi _pmap_next_page_large \
-        _rx_fki_cpu_geometry _rx_fki_bind_cpu _scdatas _cpu_data_ptr _cpu_number _rx_fki_chan_dispatch; do
+        _rx_fki_cpu_geometry _rx_fki_bind_cpu _scdatas _cpu_data_ptr _cpu_number _rx_fki_chan_dispatch \
+        _rx_fki_stack_init _rx_fki_thread_step _rx_fki_thread_yield _Switch_context _Thread_continue _kernel_stack_size; do
     grep -Fqx "$sym" "$work/symbols" || { echo "Missing XNU entry $sym" >&2; exit 1; }
 done
 while read -r sym; do

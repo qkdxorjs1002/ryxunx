@@ -202,6 +202,17 @@ class TestReport(unittest.TestCase):
                                                   "darwin_one_second_ns":999999999})
         self.assertNotIn(PRIVATE, str(result))
 
+    def test_switch_totals_are_consistent_and_private_across_reload(self):
+        phase = "RX PASS Darwin threads phase="
+        boot = phase + "boot jobs=25 waits=336 switches=722"
+        report = classify("\n".join((boot, phase + "resume1 jobs=49 waits=672 switches=1442",
+            phase + "network jobs=49 waits=672 switches=1443", boot+" "+PRIVATE,
+            phase + "network jobs=100000000 waits=1 switches=200000002", boot)))
+        self.assertEqual(report["counts"], {"linux.darwin_threads": 3})
+        self.assertEqual(report["measurements"], {"darwin_thread_switches": 1442,
+                         "darwin_thread_jobs": 49, "darwin_thread_waits": 672})
+        self.assertNotIn(PRIVATE, str(report))
+
     def test_per_cpu_roundtrips_hide_addresses(self):
         good = "RX PASS Darwin GS cpus=24 checks=28 traps=24 visits=12851 wake=2"
         event = classify("\n".join((good,good.replace("traps=24","traps=0"),good+" "+PRIVATE)))

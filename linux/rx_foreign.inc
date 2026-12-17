@@ -12,6 +12,11 @@
     jne .Lrx_no_test_fault
     leaq .Lrx_gs_expected_fault(%rip), %rax
     movq %rax, 0xf8(%rdi)
+#if RX_HAS_THREADS
+    /* Exercise recovery from outside the control region before beginning
+     * the first worker on this CPU. No live stack is being displaced. */
+    movabsq $(RX_THREAD_BASE + RX_THREAD_BYTES - RX_THREAD_RESERVE), %rsp
+#endif
 .Lrx_gs_expected_fault:
     ud2
 .Lrx_no_test_fault:

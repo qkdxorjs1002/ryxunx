@@ -49,6 +49,13 @@ nm "$pe/platform.elf" | grep -E ' (rx_platform_start|SecureDTInit|SecureDTLookup
 if grep -qx '#define RX_HAS_IO 1' "$pe/rx_linked.h"; then
     nm "$pe/platform.elf" | grep -qx 'ffffff8100103000 T rx_io_gate'
 fi
+if grep -qx '#define RX_HAS_THREADS 1' "$pe/rx_linked.h"; then
+    nm "$pe/platform.elf" | grep -qx 'ffffff8100102f80 T rx_thread_job'
+    if nm "$pe/platform.elf" | grep -E ' T rx_coop_(step|yield)$'; then
+        echo 'Unexpected cooperative test binding in a threaded PE' >&2
+        exit 1
+    fi
+fi
 test -z "$(nm -u "$pe/platform.elf")"
 objcopy -O binary "$pe/platform.elf" "$pe/platform.bin"
 python3 - "$pe/platform.bin" "$OUT/modules/pe_hash.h" <<'PY'

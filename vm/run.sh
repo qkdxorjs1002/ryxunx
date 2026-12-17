@@ -109,6 +109,9 @@ if [[ ${RX_VENUS:-0} == 1 ]]; then
         [[ $(grep -c '^RX PASS Darwin Venus MSL calls=[1-9][0-9]* bytes=[1-9][0-9]* words=4096000 bgra=4096000 control=4095999$' "$log") == 3 ]]
     fi
     [[ $(grep -c '^device: .*Venus.*Radeon.*890M' "$log") == "$runs" ]]
+    if grep -Fqx '#define RX_HAS_THREADS 1' "$OUT/modules/rx_linked.h"; then
+        [[ $(grep -c '^RX PASS Darwin threads phase=venus ' "$log") == "$runs" ]]
+    fi
     [[ $(grep -c '^raster .*matching=4194304 negative_control=4194303' "$log") == 3 ]]
     grep -Fqx 'RX END Darwin Venus OK' "$log"
     if grep -aE 'WARNING: CPU|BUG:|Oops:|Kernel panic|RX FAIL|Call Trace:|soft lockup' "$log" "$OUT/venus-fki-kernel.log"; then exit 1; fi
@@ -207,6 +210,11 @@ if [[ ${RX_LINKED:-0} == 1 ]]; then
         [[ $(grep -c '^RX PASS Darwin machine .* wake=0$' "$log") == 2 ]]
         [[ $(grep -c '^RX PASS Darwin machine ' "$log") == $((3+RX_IDLE)) ]]
         grep -q "^RX PASS Darwin machine .* wake=$((1+RX_IDLE))$" "$log"
+    fi
+    if grep -Fqx '#define RX_HAS_THREADS 1' "$OUT/modules/rx_linked.h"; then
+        [[ $(grep -c '^RX PASS Darwin threads phase=boot ' "$log") == 2 ]]
+        [[ $(grep -c '^RX PASS Darwin threads phase=resume' "$log") == $((1+RX_IDLE)) ]]
+        grep -q '^RX PASS Darwin threads phase=network ' "$log"
     fi
     if grep -Fqx '#define RX_HAS_IO 1' "$OUT/modules/rx_linked.h"; then
         for medium in WPA2 e1000e; do

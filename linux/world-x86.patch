@@ -61,7 +61,7 @@
  	movq	0x28(%r14), %rax
  	popq	%r15
  	popq	%r14
-@@ -68,14 +79,13 @@
+@@ -68,14 +79,18 @@
  	popq	%r12
  	popq	%rbp
  	popq	%rbx
@@ -77,8 +77,15 @@
  /* stack on entry: [vec][err][rip][cs][rflags][rsp][ss] */
  SYM_CODE_START_LOCAL(m0_exc_common)
 +	UNWIND_HINT_END_OF_STACK
- 	movq	%rsp, %r14
- 	andq	$-65536, %r14
+-	movq	%rsp, %r14
+-	andq	$-65536, %r14
++	/* A fault can originate on the separate XNU thread stack. Like
++	 * the NMI entry, recover ctl from the current private IDT. */
++	subq	$16, %rsp
++	sidt	(%rsp)
++	movq	2(%rsp), %r14
++	addq	$16, %rsp
++	subq	$0x2000, %r14
  	movq	0(%rsp), %rax
 @@ -98,6 +108,7 @@
   * IST frame: 0:rcx 8:rax 16:rip 24:cs 32:rflags 40:rsp 48:ss

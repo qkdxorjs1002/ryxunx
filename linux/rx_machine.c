@@ -60,11 +60,29 @@ struct rx_world {
 	u64 ram_cookie;
 	void *dt_page;
 	u64 *dt_pte;
+#if RX_HAS_THREADS
+	void *stack_settings, *worker_stack;
+	u64 *stack_pte;
+#endif
 	struct list_head tables;
 	u64 *root;
 	bool five;
 };
 
+static struct rx_world active;
+#if RX_HAS_THREADS
+static unsigned long thread_jobs, thread_waits, thread_switches;
+module_param(thread_jobs, ulong, 0444);
+module_param(thread_waits, ulong, 0444);
+module_param(thread_switches, ulong, 0444);
+static bool thread_operation(unsigned int op)
+{
+	return op == RX_REQUEST_GPT || op == RX_REQUEST_CHECK_DISK ||
+	       op == RX_REQUEST_DEVICES || op == RX_REQUEST_FRAME ||
+	       op == RX_REQUEST_CHANNEL || op == RX_REQUEST_DRM ||
+	       op == RX_REQUEST_SUBMIT || op == RX_REQUEST_THREAD_NMI;
+}
+#endif
 static unsigned long pages;
 module_param(pages, ulong, 0444);
 static unsigned long switches;
@@ -160,6 +178,13 @@ static int prepare_image(struct rx_world *w)
 	memcpy(w->dt_page, w->image.base + (RX_XNU_LATE - RX_XNU_LOW), PAGE_SIZE);
 	memcpy(w->private_data, w->image.base + (RX_XNU_RW - RX_XNU_LOW),
 	       RX_XNU_RW_END - RX_XNU_RW);
+#if RX_HAS_THREADS
+	w->stack_settings = vmalloc(PAGE_SIZE);
+	w->worker_stack = vzalloc(RX_THREAD_BYTES);
+	if (!w->stack_settings || !w->worker_stack)
+		return -ENOMEM;
+	memcpy(w->stack_settings, w->image.base + (RX_XNU_STACK_PAGE - RX_XNU_LOW), PAGE_SIZE);
+#endif
 #if RX_HAS_MEMORY
 	return ram_prepare(w);
 #endif
@@ -174,6 +199,10 @@ static const void *image_page(struct rx_world *w, unsigned long off)
 
 	if (addr == RX_XNU_LATE)
 		return w->dt_page;
+#if RX_HAS_THREADS
+	if (addr == RX_XNU_STACK_PAGE)
+		return w->stack_settings;
+#endif
 	if (addr >= RX_XNU_RW && addr < RX_XNU_RW_END)
 		return w->private_data + (addr - RX_XNU_RW);
 #endif
@@ -215,6 +244,10 @@ static int map(struct rx_world *w, unsigned long va, u64 pa, u64 prot)
 #if RX_LINKED
 	if (va == RX_XNU_LATE)
 		w->dt_pte = slot;
+#if RX_HAS_THREADS
+	if (va == RX_XNU_STACK_PAGE)
+		w->stack_pte = slot;
+#endif
 #endif
 	return 0;
 }
@@ -291,6 +324,18 @@ static int build_space(struct rx_world *w)
 			return rc;
 	}
 #endif
+#if RX_HAS_THREADS
+	/* Only this interval is mapped. Both neighboring guard pages stay
+	 * absent, and the stack is never executable in the foreign space. */
+	BUILD_BUG_ON(M0_REGION_SIZE != RX_THREAD_HOST_MASK + 1);
+	BUILD_BUG_ON(M0_OFF_STACK != RX_THREAD_HOST_END);
+	BUILD_BUG_ON(RX_THREAD_BYTES % PAGE_SIZE);
+	for (i = 0; i < RX_THREAD_BYTES; i += PAGE_SIZE) {
+		rc = map(w, RX_THREAD_BASE + i, PFN_PHYS(vmalloc_to_pfn(w->worker_stack + i)), RX_WRITE);
+		if (rc)
+			return rc;
+	}
+#endif
 	for (i = 0; i < RX_VIDEO_BYTES; i += PAGE_SIZE) {
 		unsigned long pfn = vmalloc_to_pfn(w->video + i);
 
@@ -311,6 +356,10 @@ static int build_space(struct rx_world *w)
 			prot = RX_RO;
 		if ((addr >= RX_XNU_RW && addr < RX_XNU_RW_END) || addr == RX_XNU_LATE)
 			prot = RX_WRITE;
+#if RX_HAS_THREADS
+		if (addr == RX_XNU_STACK_PAGE)
+			prot = RX_WRITE;
+#endif
 #endif
 		rc = map(w, addr, PFN_PHYS(pfn), prot);
 		if (rc)
@@ -388,6 +437,11 @@ static void descriptor_tables(struct m0_ctl *c)
 	memcpy(c->for_gdtr, &gdtr, sizeof(gdtr));
 	memcpy(c->for_idtr, &idtr, sizeof(idtr));
 	c->for_stack_top = tss->sp0;
+#if RX_HAS_THREADS
+	/* The last bytes of the bootstrap stack hold XNU's saved state.
+	 * Entry frames, including the call to rx_platform_start, stay below. */
+	c->for_stack_top -= RX_THREAD_RESERVE;
+#endif
 	*(u64 *)(base + M0_OFF_MBOX) = RX_CHANNEL;
 }
 
@@ -397,6 +451,12 @@ static int visit(struct m0_ctl *c)
 	unsigned long flags, saved_cr2;
 	u64 status;
 	int rc = 0, cpu, tr;
+#if RX_HAS_THREADS
+	struct rx_boot_record *r = active.channel.va + RX_BOOT_SLOT;
+	struct rx_io *io = active.channel.va + RX_IO_PAGE;
+	bool transaction = c->mode == 1 && thread_operation(r->request);
+	bool fresh = io->state == RX_IO_IDLE;
+#endif
 #if RX_HAS_LOCAL
 	unsigned long linux_base;
 #endif
@@ -458,6 +518,21 @@ static int visit(struct m0_ctl *c)
 	if (status || c->nmi_unexpected || tr != M0_TR || __read_cr3() != c->lin_cr3 ||
 	    memcmp(&after, &idtr, sizeof(after)) || !irqs_disabled())
 		rc = -EIO;
+#if RX_HAS_THREADS
+	if (transaction && !rc) {
+		bool waiting = io->state == RX_IO_WAIT;
+
+		if ((!waiting && io->state != RX_IO_COMPLETE) ||
+		    !rx_thread_progress(&r->threads, cpu, thread_jobs, thread_waits,
+					thread_switches, fresh, waiting)) {
+			rc = -EPROTO;
+		} else {
+			thread_jobs = r->threads.starts;
+			thread_waits = r->threads.yields;
+			thread_switches = r->threads.switches;
+		}
+	}
+#endif
 out:
 	fki_leave(flags, NULL);
 	return rc;
@@ -548,6 +623,17 @@ static int lock_tree_page(struct rx_world *w, const struct rx_boot_record *r)
 	*(u32 *)(expected + (RX_XNU_DTInitialized - RX_XNU_LATE)) = 1;
 	if (memcmp(expected, w->dt_page, PAGE_SIZE))
 		rc = -EIO;
+#if RX_HAS_THREADS
+	if (!w->stack_pte || !(*w->stack_pte & _PAGE_RW)) {
+		rc = -EINVAL;
+	} else {
+		WRITE_ONCE(*w->stack_pte, (*w->stack_pte & PTE_PFN_MASK) | RX_DATA);
+		memcpy(expected, w->image.base + (RX_XNU_STACK_PAGE - RX_XNU_LOW), PAGE_SIZE);
+		*(u64 *)(expected + (RX_XNU_kernel_stack_size - RX_XNU_STACK_PAGE)) = RX_THREAD_BYTES;
+		if (memcmp(expected, w->stack_settings, PAGE_SIZE))
+			rc = -EIO;
+	}
+#endif
 	kfree(expected);
 	return rc;
 }
@@ -730,7 +816,6 @@ static long verify_pages(void *arg)
 	return 0;
 }
 
-static struct rx_world active;
 static DEFINE_MUTEX(video_lock);
 /* ACPI drivers do not all emit change events on the same schedule. Poll
  * the Linux system pack from a freezable worker. Only changed snapshots
@@ -951,6 +1036,10 @@ static void release_world(struct rx_world *w)
 	vfree(w->video);
 	vfree(w->ram);
 	vfree(w->rpc);
+#if RX_HAS_THREADS
+	vfree(w->stack_settings);
+	vfree(w->worker_stack);
+#endif
 	if (w->image.lease)
 		fki_image_put(&w->image);
 	else

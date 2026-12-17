@@ -5,6 +5,7 @@
 #error "native I/O test only"
 #endif
 #define RX_HAS_IO 1
+#define RX_HAS_THREADS 0
 #define RX_HAS_CHANNEL 1
 #define RX_HAS_HOSTCALL 1
 #define RX_XNU_linux64_hostcall ((uintptr_t)linux64_hostcall)

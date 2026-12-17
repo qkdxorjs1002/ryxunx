@@ -97,7 +97,11 @@ static long issue(unsigned int op, uint64_t pos, uint64_t size)
     w->session = ctx.session;
     w->reserved = w->result = 0;
     w->state = RX_IO_WAIT;
+#if RX_HAS_THREADS
+    if (((int (*)(void))RX_XNU_rx_fki_thread_yield)()) return -1;
+#else
     rx_coop_yield(&ctx);
+#endif
     if (w->state != RX_IO_REPLY || w->op != op || w->version != RX_IO_VERSION ||
         w->write || w->offset != pos || w->length != size || w->sequence != seq ||
         w->session != ctx.session || w->reserved)
@@ -344,6 +348,24 @@ static int peer_packet(struct rx_frame *packet)
 }
 #endif
 
+#if RX_HAS_THREADS
+static int thread_nmi(struct rx_boot_record *r)
+{
+    volatile unsigned long long *ready=&r->nmi_ready, *ack=&r->nmi_ack;
+    uintptr_t sp,gs,before;
+    __asm__ volatile("movq %%rsp,%0; rdgsbase %1":"=r"(sp),"=r"(before));
+    if (sp<RX_THREAD_BASE+1024 || sp>=RX_THREAD_BASE+RX_THREAD_BYTES ||
+        *ready || *ack || !r->nmi_cycles || r->nmi_cycles>r->expected_tsc) return 105;
+    unsigned long long start=__builtin_ia32_rdtsc();
+    *ready=1;
+    while (!*ack && __builtin_ia32_rdtsc()-start<r->nmi_cycles)
+        __asm__ volatile("pause":::"memory");
+    *ready=0;
+    __asm__ volatile("rdgsbase %0":"=r"(gs));
+    return *ack==1 && gs==before ? 0 : 106;
+}
+#endif
+
 int rx_io_job(struct rx_context *active)
 {
 #if RX_HAS_IO
@@ -351,6 +373,9 @@ int rx_io_job(struct rx_context *active)
     if (activate(LINUX64_ABI_VERSION,1)) return 61;
     int rc;
     if (active->phase == RX_REQUEST_DEVICES) rc = device_probe();
+#if RX_HAS_THREADS
+    else if (active->phase == RX_REQUEST_THREAD_NMI) rc=thread_nmi(active->record);
+#endif
     else if (active->phase == RX_REQUEST_FRAME) rc = peer_packet(&active->wire->frame);
 #if RX_HAS_HOSTCALL
     else if (active->phase == RX_REQUEST_DRM) {
@@ -378,10 +403,21 @@ int rx_io_job(struct rx_context *active)
     return rc;
 }
 
+#if RX_HAS_THREADS
+/* The DEVELOPMENT kernel enters the measured worker at a fixed address.
+ * Only this translation unit can supply the active context. */
+__attribute__((section(".thread"),used,noinline))
+int rx_thread_job(void)
+{
+    return rx_io_job(&ctx);
+}
+#endif
+
 int rx_io_step(struct rx_boot_record *r, struct rx_io *io)
 {
     if (!r || !io || !r->session) return 57;
     if (r->request != RX_REQUEST_GPT && r->request != RX_REQUEST_CHECK_DISK &&
+        !(RX_HAS_THREADS && r->request == RX_REQUEST_THREAD_NMI) &&
         !(RX_HAS_IO && (r->request == RX_REQUEST_DEVICES || r->request == RX_REQUEST_FRAME)) &&
         !(RX_HAS_CHANNEL && r->request == RX_REQUEST_CHANNEL) &&
         !(RX_HAS_HOSTCALL && (r->request == RX_REQUEST_DRM || r->request == RX_REQUEST_SUBMIT))) return 57;
@@ -396,7 +432,16 @@ int rx_io_step(struct rx_boot_record *r, struct rx_io *io)
         ctx.sequence = 0;
         ctx.phase = r->request;
     }
+#if RX_HAS_THREADS
+    typedef int (*step_t)(unsigned int,struct rx_thread_stats *);
+    ctx.parent=1;
+    int status=((step_t)RX_XNU_rx_fki_thread_step)(ctx.child!=0,&r->threads);
+    ctx.parent=0;
+    ctx.child=status==RX_THREAD_WAIT;
+    if (ctx.child) status=0;
+#else
     int status = rx_coop_step(&ctx);
+#endif
     if (ctx.child)
         return io->state == RX_IO_WAIT && !status ? 0 : 60;
     io->state = RX_IO_COMPLETE;

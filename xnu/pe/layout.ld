@@ -11,7 +11,10 @@ SECTIONS {
         KEEP(*(.text.entry))
         *(.text .text.*)
     } :text
-    ASSERT(SIZEOF(.text) <= 12288, "XNU early platform text too large")
+    ASSERT(SIZEOF(.text) <= 12160, "XNU early platform text too large")
+    . = 0xffffff8100102f80;
+    .thread : { KEEP(*(.thread)) } :text
+    ASSERT(SIZEOF(.thread) <= 128, "thread entry overlaps host call gate")
     . = 0xffffff8100103000;
     .hostcall : { KEEP(*(.hostcall)) *(.hostcall.*) } :text
     ASSERT(SIZEOF(.hostcall) <= 4096, "I/O entry crosses executable page")

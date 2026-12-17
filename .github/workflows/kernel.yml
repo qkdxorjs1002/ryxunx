@@ -33,6 +33,8 @@ on:
       - 'linux/rx_memory.h'
       - 'xnu/ryxunx_memory.inc'
       - 'xnu/ryxunx_local.inc'
+      - 'xnu/ryxunx_thread.inc'
+      - 'linux/rx_thread.h'
       - 'xnu/ryxunx_hosted.h'
       - 'xnu/ryxunx_cpu.inc'
       - 'xnu/ryxunx_clock.inc'

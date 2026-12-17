@@ -66,13 +66,13 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def local_kernel():
+def local_kernel(**more):
     entries = {name[1:]:TEXT+P+112+8*i for i,name in enumerate(
         linked.MACHINE+linked.SERVICES+linked.BATTERY+linked.MEMORY)}
     entries.update(rx_fki_console_write=TEXT+P+400, rx_fki_bind_cpu=TEXT+P+408,
                    rx_fki_cpu_geometry=TEXT+P+1536, cpu_number=TEXT+P+416,
                    scdatas=TEXT+2*P+128, cpu_data_ptr=TEXT+2*P+3584)
-    data = kernel(**entries)
+    data = kernel(**entries,**more)
     struct.pack_into("<4I",data,P+1536,1,128,24,0)
     for off in (128,3584):
         struct.pack_into("<Q",data,4*P+off,entries["scdatas"])
@@ -254,6 +254,32 @@ class DevelopmentBoot(unittest.TestCase):
             self.path.write_bytes(bad)
             with self.subTest(pointer=offset),self.assertRaisesRegex(ValueError,"per-CPU"):
                 linked.header(self.path,digest(bad))
+
+    def test_thread_stack_must_be_distinct_and_late_read_only(self):
+        def threaded(entries):
+            # A second zero-filled page in the late-constant segment.
+            data=local_kernel(**entries)
+            for kind,pos,_ in m.commands(data,0,m.EXEC):
+                if kind!=m.LC_SEGMENT:
+                    continue
+                name=data[pos+8:pos+24].rstrip(b"\0")
+                if name==b"__DATA_CONST":
+                    struct.pack_into("<Q",data,pos+32,2*P)
+                if name==b"__LINKEDIT":
+                    struct.pack_into("<Q",data,pos+24,CONST+2*P)
+            self.path.write_bytes(data)
+            return linked.header(self.path,digest(data))
+        entries={name[1:]:TEXT+P+336+8*i for i,name in enumerate(linked.THREAD[:-1])}
+        entries["kernel_stack_size"]=CONST+P+64
+        self.assertIn("RX_HAS_THREADS 1",threaded(entries))
+        old={name[1:]:entries[name[1:]] for name in linked.THREAD[3:]}
+        self.assertIn("RX_HAS_THREADS 0",threaded(old))
+        for missing in entries:
+            with self.subTest(symbol=missing), self.assertRaises(ValueError):
+                threaded({k:v for k,v in entries.items() if k!=missing})
+        for address in (CONST+64,CONST+P+3,TEXT+2*P,CONST+2*P):
+            with self.subTest(pointer=address),self.assertRaisesRegex(ValueError,"late stack size"):
+                threaded(dict(entries,kernel_stack_size=address))
 
     def test_wrong_cpu_entry_layout_and_writable_code(self):
         for location,fmt,value in [(4,"I",0x100000c),(12,"I",m.FILESET),

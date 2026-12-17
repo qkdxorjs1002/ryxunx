@@ -191,6 +191,24 @@ live_power() {
     echo "RX PASS live charger=$1"
 }
 
+check_threads() {
+    test -e /darwin-threads || return 0
+    params=/sys/module/rx_machine_test/parameters
+    jobs=$(cat "$params/thread_jobs")
+    waits=$(cat "$params/thread_waits")
+    switches=$(cat "$params/thread_switches")
+    test "$switches" -eq "$((2*(jobs+waits)))"
+    if test "$1" = boot; then
+        test "$jobs" -eq "$((cpus+(cpus>1)))"
+        test "$waits" -eq "$((14*cpus))"
+    else
+        test "$jobs" -gt "$last_jobs" && test "$waits" -gt "$last_waits" || exit 1
+    fi
+    last_jobs=$jobs
+    last_waits=$waits
+    echo "RX PASS Darwin threads phase=$1 jobs=$jobs waits=$waits switches=$switches"
+}
+
 check_storage() {
     dir=/sys/module/rx_machine_test/parameters
     probes=$(cat "$dir/storage_probes")
@@ -246,6 +264,7 @@ resume_check() {
     test "$(cat /sys/module/rx_machine_test/parameters/pm_failures)" = 0
     check_clock "$expected"
     check_storage "$expected"
+    check_threads "resume$expected"
     /xsave-test
     params=/sys/module/rx_machine_test/parameters
     level=$(cat "$params/pack_percent")
@@ -321,6 +340,7 @@ for i in 1 2; do
     test "$visited" -eq "$cpus"
     echo "RX PASS XNU SecureDT cpus=$cpus tested=$visited amd-family=$family"
     check_storage 0
+    check_threads boot
     major=$(cat /sys/module/rx_machine_test/parameters/linked_major)
     if test -e /linked; then
         test "$major" -eq 25
@@ -390,6 +410,7 @@ for i in 1 2; do
         # Keep this PE session alive, including its pre-suspend CPU,
         # storage and network state, through the routed data test.
         sh -e /radios.sh
+        check_threads network
     fi
     rmmod rx_machine_test
     /service > /run/test

@@ -52,6 +52,9 @@ static int linked_platform(struct rx_boot_record *r, int first)
         ba->CommandLine[i++] = '0' + r->expected_cpus%10;
         ba->CommandLine[i] = 0;
         init(0, ba);
+#if RX_HAS_THREADS
+        if (RX_FN(rx_fki_stack_init,int (*)(void))()) return 104;
+#endif
     }
 #if RX_HAS_MEMORY
     int memory_status = linked_memory(r, ba, first);

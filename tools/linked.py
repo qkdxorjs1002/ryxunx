@@ -26,6 +26,8 @@ BATTERY = ("_rx_fki_battery_publish", "_ryxunx_power_read")
 CHANNEL = ("_linux64_chan_open", "_linux64_chan_close", "_linux64_chan_state",
            "_linux64_chan_read", "_linux64_chan_write", "_rx_fki_chan_dispatch")
 HOSTCALL = ("_linux64_hostcall",)
+THREAD = ("_rx_fki_stack_init", "_rx_fki_thread_step", "_rx_fki_thread_yield",
+          "_Switch_context", "_Thread_continue", "_kernel_stack_size")
 MEMORY = ("_rx_fki_memory_init", "_pmap_valid_page", "_pmap_free_pages",
           "_pmap_next_page", "_pmap_next_page_hi", "_pmap_next_page_large")
 LOCAL = ("_rx_fki_bind_cpu", "_rx_fki_cpu_geometry", "_cpu_number", "_scdatas", "_cpu_data_ptr")
@@ -118,7 +120,7 @@ def header(path, expected):
     required = {"_"+n for n in FUNCTIONS+DATA}
     table = {}
     for name, address in symbols(path):
-        if name in required or name == "_rx_fki_console_write" or name in MACHINE + SERVICES + BATTERY + MEMORY + LOCAL + CHANNEL + HOSTCALL:
+        if name in required or name == "_rx_fki_console_write" or name in MACHINE + SERVICES + BATTERY + MEMORY + LOCAL + CHANNEL + HOSTCALL + THREAD:
             check(name not in table, "ambiguous kernel entry")
             table[name] = address
     check(required <= set(table), "missing platform symbols")
@@ -167,6 +169,20 @@ def header(path, expected):
         for n in LOCAL:
             table.pop(n,None)
     page = table["_DTRootNode"] & -PAGE
+    threads = any(n in table for n in THREAD[:3])
+    if threads:
+        check(local and services and all(n in table for n in THREAD) and
+              all(first<=table[n]<end and list(table.values()).count(table[n])==1 for n in THREAD[:-1]),
+              "incomplete or invalid XNU thread entry")
+        stack_size = table["_kernel_stack_size"]
+        stack_page = stack_size & -PAGE
+        check(stack_page!=page and stack_size%8==0 and const.addr<=stack_page and
+              stack_page+PAGE<=const.addr+const.span and list(table.values()).count(stack_size)==1 and
+              staged[stack_size-low:stack_size-low+8]==bytes(8),"invalid late stack size")
+        local["STACK_PAGE"]=stack_page
+    else:
+        for n in THREAD:
+            table.pop(n,None)
     check(const.addr <= page and page + PAGE <= const.addr + const.span and const.perm == 1,
           "unexpected late-read-only segment")
     fields = sorted((table["_"+k], size) for k, size in LATE.items())
@@ -191,6 +207,7 @@ def header(path, expected):
             f"#define RX_HAS_BATTERY {int(bool(battery))}\n" +
             f"#define RX_HAS_MEMORY {int(memory)}\n" +
             f"#define RX_HAS_LOCAL {int(bool(local))}\n" +
+            f"#define RX_HAS_THREADS {int(threads)}\n" +
             "".join(f"#define RX_XNU_{key} {value:#x}ULL\n"
                     for key, value in sorted(entries.items())))
 
@@ -207,5 +224,6 @@ if __name__ == "__main__":
     else:
         data = ("#define RX_LINKED 0\n#define RX_HAS_CONSOLE 0\n#define RX_HAS_MACHINE 0\n"
                 "#define RX_HAS_IO 0\n#define RX_HAS_BATTERY 0\n#define RX_HAS_MEMORY 0\n"
-                "#define RX_HAS_LOCAL 0\n#define RX_HAS_CHANNEL 0\n#define RX_HAS_HOSTCALL 0\n")
+                "#define RX_HAS_LOCAL 0\n#define RX_HAS_CHANNEL 0\n#define RX_HAS_HOSTCALL 0\n"
+                "#define RX_HAS_THREADS 0\n")
     args.output.write_text(data, encoding="ascii")
