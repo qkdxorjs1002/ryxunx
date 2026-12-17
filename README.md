@@ -29,6 +29,8 @@ Windows의 WSL2 Debian 13, WSLg와 KVM을 사용하는 환경에서 아래 명�
 사용합니다. 공개 XNU를 연결하려면 직접 만든 커널을 준비하고
 [`--open-xnu` 절차](docs/windows.ko.md)를 따릅니다. `Collect.cmd`는 결과를 로컬에서
 분류해 공유 전 검토할 수 있는 ZIP을 만듭니다.
+설치 후 Intel Tahoe의 로그인 세션에서는 `mac/Check-Desktop.command`로 AppKit과
+Metal의 기본 동작을 확인할 수 있습니다. 별도 개발 도구가 필요하지 않습니다.
 
 ## 검증 범위
 

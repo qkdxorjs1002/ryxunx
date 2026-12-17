@@ -90,6 +90,11 @@ Mac에 드라이버를 설치하거나 적재하지 않습니다.
 
 ## Mac 자체의 UI와 그래픽 확인
 
+Intel Tahoe에 로그인한 상태에서 `mac/Check-Desktop.command`를 실행하면 기본 도구만으로
+WindowServer, Finder, Dock, AppKit 창과 Metal 버퍼를 검사합니다. 결과는
+`~/ryxunx-diagnostics/` 아래에 저장합니다. [기록 범위와 사용법](diagnostics.ko.md)을
+참고하세요. 아래 계산·그리기 시험에는 Xcode가 필요합니다.
+
 ```sh
 bash mac/test.sh
 bash mac/graphics.sh --compile

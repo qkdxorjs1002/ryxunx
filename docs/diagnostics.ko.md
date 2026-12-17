@@ -1,6 +1,6 @@
 # ryxunx 진단 자료 수집
 
-**아직 실기 설치 단계에 들어가지 마세요.** 현재 복구 화면은 별도 커널을 실행한 VM에서 확인했습니다. Linux가 전체 XNU와 설치된 Tahoe를 함께 실행하는 시험은 남아 있습니다. 아래 명령은 자료만 읽습니다. 커널 모듈을 적재하거나 실제 디스크에 시스템을 설치하지 않습니다.
+**아직 실기 설치 단계에 들어가지 마세요.** 현재 복구 화면은 별도 커널을 실행한 VM에서 확인했습니다. Linux가 전체 XNU와 설치된 Tahoe를 함께 실행하는 시험은 남아 있습니다. 진단 도구는 커널 모듈을 적재하거나 실제 디스크에 시스템을 설치하지 않습니다.
 
 ## 한 번에 모으기
 
@@ -9,7 +9,16 @@
 | 환경 | 실행 | 기본 결과 위치 |
 |---|---|---|
 | 이 PC의 Windows | `Collect.cmd` 더블클릭 | `%USERPROFILE%\ryxunx-diagnostics\` |
+| Intel Tahoe 데스크톱 | `mac/Check-Desktop.command` 더블클릭 | `~/ryxunx-diagnostics/tahoe.*/desktop.zip` |
 | Linux, WSL, macOS | `./ryxunx-diag` | `~/ryxunx-diagnostics/` |
+
+Intel Tahoe 데스크톱 검사는 설치 후 해당 Mac 또는 VM의 사용자 세션에서 실행합니다.
+Apple 계정, Python, Xcode가 필요하지 않습니다. 압축을 푼 폴더에서 실행 권한이 없으면
+`/bin/bash mac/Check-Desktop.command`를 사용하세요. 검사 도구의 창을 세 번 열고
+크기와 체크박스를 바꿉니다. Metal은 공유 버퍼에 세 가지 패턴을 채운 뒤 147,456바이트를
+비교합니다. 창의 스크린샷이나 키 입력은 저장하지 않습니다. `desktop.zip`에는
+OS 버전, 아키텍처, 화면·앱 상태와 장치 종류별 개수를 적은 `desktop.txt`만 들어갑니다.
+이 텍스트 파일은 일반 수집기의 `--log`에 넣을 수도 있습니다.
 
 Windows에서는 현재 PC의 장치 상태와 Debian WSL의 `~/ryxunx-lab/out` 아래에 있는 시험 기록을 함께 찾습니다. WSL이 시작될 수 있습니다. Windows 상태만 필요하면 PowerShell에서 `.\Collect.cmd --local-only`를 실행합니다. Linux와 macOS에서는 환경 변수 `OUT`, 프로젝트의 `build/`, 사용자의 `~/ryxunx-lab/out` 순으로 빌드 경로를 결정합니다. 다른 경로를 쓴다면 `--vm`을 지정합니다.
 

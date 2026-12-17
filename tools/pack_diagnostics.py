@@ -11,6 +11,7 @@ import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
 FILES=("COPYING","Collect.cmd","ryxunx-diag","tools/collect.py","tools/events.py",
+       "mac/Check-Desktop.command","mac/desktop.js",
        "docs/diagnostics.ko.md")
 
 
@@ -37,7 +38,7 @@ def pack(output):
         for name,data in sources.items():
             entry=zipfile.ZipInfo("ryxunx-diag/"+name)
             entry.create_system=3
-            mode=0o755 if name=="ryxunx-diag" else 0o644
+            mode=0o755 if name in ("ryxunx-diag","mac/Check-Desktop.command") else 0o644
             entry.external_attr=(stat.S_IFREG|mode)<<16
             archive.writestr(entry,data,compress_type=zipfile.ZIP_DEFLATED)
     with zipfile.ZipFile(dest) as archive:

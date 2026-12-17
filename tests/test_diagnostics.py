@@ -212,6 +212,15 @@ class TestReport(unittest.TestCase):
         self.assertEqual(evidence["counts"], {"linux.nmi_roundtrip":1,"linux.nmi_error":1})
         self.assertNotIn(PRIVATE,str(evidence))
 
+    def test_clean_system_appkit_and_metal(self):
+        ui = "RX_TAHOE desktop displays=1 finder=1 dock=1 windows=3 resizes=9 controls=9"
+        gpu = "RX_TAHOE metal blits=3 bytes=147456 failed_passes=0"
+        events = classify("\n".join([ui,gpu,ui.replace("finder=1","finder=0"),ui+" "+PRIVATE,
+                                    "RX_TAHOE metal unavailable",gpu[:-1]+"1"]))
+        self.assertEqual(events["counts"], {"mac.native_ui":1,"mac.native_blit":1,
+            "mac.native_ui_error":1,"mac.native_blit_error":2})
+        self.assertNotIn(PRIVATE,str(events))
+
     def test_monitor_copy_is_not_a_second_panic(self):
         panic = 'panic(cpu 0 caller 0x1234): Unable to find driver for this platform: "ACPI". @IOPlatformExpert.cpp:2365'
         for lines,count in (([panic,"XNU | "+panic],1),(["XNU | "+panic],1),([panic,panic],2)):
