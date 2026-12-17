@@ -36,7 +36,8 @@ bool RyxunxQ35CPU::prepare(IOService *nub, IOCPUInterruptController *irq,
     if (!init()) return false;
     controller = irq;
     apicID = apic;
-    label = OSSymbol::withCStringNoCopy(logical ? "Q35 processor" : "Q35 boot processor");
+    label.reset(OSSymbol::withCStringNoCopy(logical ? "Q35 processor" : "Q35 boot processor"),
+                OSNoRetain);
     if (!label || !attach(nub) || !IOCPU::start(nub)) return false;
     setCPUNumber(logical);
     return true;

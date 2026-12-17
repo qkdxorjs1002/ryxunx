@@ -15,7 +15,8 @@ import sys, re
 stage, path = sys.argv[1:]
 lines = open(path, errors="replace").read().splitlines()
 errors = [s for s in lines if re.search(r"error:|failed:|not found|cannot |No such file|undefined symbols|fatal:|\*\*\*|unrecognized|unknown architecture", s, re.I)]
-diagnostics = list(dict.fromkeys(s.strip() for s in lines if re.search(r"\berror:|undefined symbols|ld: |ld64: ", s, re.I)))
+diagnostics = list(dict.fromkeys(s.strip() for s in lines if re.search(
+    r"\berror:|undefined symbols|(?:^|\s)(?:ld|ld64): (?!warning:)", s, re.I)))
 for s in list(dict.fromkeys(diagnostics[:6] + errors[:2] + lines[-2:]))[:10]:
     print("::error title=" + stage + "::" + s.strip()[:400].replace("%", "%25"))
 PY
