@@ -1,0 +1,11 @@
+--- a/video_console.c
++++ b/video_console.c
+@@ -1411,6 +1411,8 @@
+ 	}
+ }
+ 
++#include "ryxunx_console.inc"
++
+ static void
+ vc_paint_char_8(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+     __unused unsigned char ch_previous, __unused int attrs_previous)
