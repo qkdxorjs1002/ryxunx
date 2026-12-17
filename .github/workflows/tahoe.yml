@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'mac/check.m'
+      - 'vm/gpu/target.h'
       - 'mac/ci.sh'
       - 'mac/test.sh'
       - 'mac/graphics.sh'
