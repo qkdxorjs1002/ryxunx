@@ -52,8 +52,17 @@ Windows에서는 현재 PC의 장치 상태와 Debian WSL의 `~/ryxunx-lab/out` 
 | `mac-desktop-probe`, `mac-metal-probe` | 해당 Mac의 데스크톱과 가속 시험 |
 
 `linux.linked_pe`는 직접 빌드한 커널의 초기 플랫폼 함수를 호출한 결과입니다.
+`linux.xnu_machine`은 같은 커널의 CPU 및 시간 변환 대조 결과,
+`linux.fki_gpt`는 기본·백업 파티션 표를 다시 읽어 검사한 결과입니다.
+`xnu.crypto_init_error`는 디스크 없는 공개 빌드에서 메모리 맵 초기화 도중
+페이지 오류가 났고 암호 서비스가 등록되지 않았음을 함께 확인한 경우에만 남습니다.
+이 경우 [KDK 확인 절차](mac.ko.md)를 참고하세요. 등록 상태를 읽지 못했거나
+이미 등록된 경우에는 별도 오류인 `xnu.vm_map_error`로 기록합니다.
 `gpu.air_compute`는 Metal 중간 코드 시험에서 Radeon이 계산한 값을 검증한 결과입니다.
-두 항목 모두 설치한 macOS의 전체 UI와 앱 동작까지 입증하지는 않습니다.
+`gpu.air_raster`는 BGRA8 화면 세 장을 모두 대조했고 `gpu.air_scanout`과
+`gpu.air_mirror`는 각 가상 화면에서 패턴을 확인했음을 뜻합니다. Mac 자체의
+Metal 그리기 검사는 `mac.raster`로 구분합니다.
+이 항목들은 설치한 macOS 전체의 UI와 앱 동작까지 입증하지는 않습니다.
 `linux.usb_ids_same`과 `linux.xhci_reinit`은 동시에 나타날 수 있습니다.
 USB 장치 번호가 유지돼도 컨트롤러가 복귀 중 초기화될 수 있습니다.
 

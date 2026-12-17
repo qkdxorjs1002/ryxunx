@@ -459,6 +459,9 @@ def summary(doc):
             lines.append("  로그가 커서 앞뒤 일부만 분석했습니다. 줄 번호는 분석한 구간 기준입니다.")
         if ev["first_issue"]:
             lines.append(f'  첫 이상 신호  {ev["first_issue"]["event"]}  (줄 {ev["first_issue"]["line"]})')
+        if ev["counts"].get("xnu.crypto_init_error"):
+            lines.append("  XNU 메모리 맵 초기화가 멈췄고 암호 서비스가 등록되지 않았습니다.")
+            lines.append("  Mac에서 KDK와 대상 볼륨의 빌드 일치 여부 및 corecrypto 포함 여부를 확인하세요.")
         if ev["last_events"]:
             lines.append("  마지막 기록  " + " → ".join(e["event"] for e in ev["last_events"][-5:]))
     lines.extend(["","상세한 장치 상태와 횟수는 report.json에 있습니다.",

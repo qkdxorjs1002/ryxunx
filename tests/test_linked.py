@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from boot import fileset as m
-from boot.observe import symbols
+from boot.observe import fault_site, symbols
 from tools import linked
 
 P = m.PAGE
@@ -73,6 +73,17 @@ class DevelopmentBoot(unittest.TestCase):
         self.path = Path(private.name)/"kernel.compile-check"
         self.image = kernel()
         self.path.write_bytes(self.image)
+
+    def test_known_page_fault_is_bounded_by_the_next_symbol(self):
+        table = {"_vm_map_store_crypto_init":TEXT, "_next":TEXT+24}
+        def panic(addr):
+            return f"panic(cpu 0 caller {TEXT:#x}): Kernel trap at {addr:#x}, type = 14=page fault, registers:"
+        self.assertEqual(fault_site(panic(TEXT+14),table),"vm_map_store_crypto_init")
+        for addr in (TEXT-1,TEXT+24,TEXT+0x10000):
+            self.assertIsNone(fault_site(panic(addr),table))
+        self.assertIsNone(fault_site(panic(TEXT),{}))
+        self.assertIsNone(fault_site(panic(TEXT),{"_vm_map_store_crypto_init":TEXT}))
+        self.assertIsNone(fault_site(panic(TEXT).replace("14=","13="),table))
 
     def test_single_member_preserves_code_and_addresses(self):
         result = m.pack(self.image,digest(self.image))

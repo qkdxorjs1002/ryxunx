@@ -95,6 +95,19 @@ def milestones(monitor, table):
                   tuple(words[i] for i in (2, 3, 4, 8, 9, 12, 13, 14, 15)), flush=True)
 
 
+def fault_site(line, table):
+    """Recognize a known stop in this exact unslid public development build."""
+    match = re.search(r"panic\(cpu \d+ caller 0x[0-9a-fA-F]+\): Kernel trap at "
+                      r"0x([0-9a-fA-F]{16}), type = 14=page fault\b", line)
+    start = table.get("_vm_map_store_crypto_init")
+    if not match or not start:
+        return None
+    end = min((a for a in table.values() if a > start), default=start)
+    if start <= int(match[1], 16) < min(end, start + 1024):
+        return "vm_map_store_crypto_init"
+    return None
+
+
 def read_debug(monitor, table):
     def hmp(cmd):
         return monitor.run("human-monitor-command", **{"command-line":cmd})
@@ -108,6 +121,10 @@ def read_debug(monitor, table):
     raw = hmp(f"x /{ptr-start}bx {start:#x}")
     data = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-f]{2})\b", raw))
     for line in data.decode("utf8", "replace").splitlines():
+        if os.environ.get("XNU_DEVELOPMENT") and fault_site(line, table):
+            present = read_word(monitor, table, "_g_crypto_funcs")
+            provider = "unknown" if present is None else ("present" if present else "absent")
+            print("RX HALT vm_map_store_crypto_init page_fault provider="+provider, flush=True)
         if line.strip():
             print("XNU |", "".join(c if c.isprintable() else " " for c in line[:300]), flush=True)
 

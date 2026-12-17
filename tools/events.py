@@ -72,6 +72,8 @@ RULES = {
     "xnu.topology_error": r"^RX TOPOLOGY .* threads=[1-9]\d* slots=0\b",
     "xnu.topology": r"^RX TOPOLOGY .* threads=[1-9]\d* slots=[1-9]\d*\b",
     "xnu.crypto_error": r"g_crypto_funcs\s*(?:==\s*NULL|!=\s*NULL)|corecrypto.*failed to register",
+    "xnu.crypto_init_error": r"^RX HALT vm_map_store_crypto_init page_fault provider=absent$",
+    "xnu.vm_map_error": r"^RX HALT vm_map_store_crypto_init page_fault provider=(?:unknown|present)$",
     "xnu.install_download_error": r"\bPKDownloadError\b",
     "media.hfs_verified": r"^RX PASS HFS\+ installer bytes=\d+ verified_chunks=\d+$",
     "xnu.darwin": r"Darwin Kernel Version \d+\.\d+",

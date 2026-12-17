@@ -227,6 +227,14 @@ class TestReport(unittest.TestCase):
         self.assertNotIn("ffffff8",str(event))
         check_clear(self,str(event))
 
+    def test_panic_site_requires_provider_evidence(self):
+        line = "RX HALT vm_map_store_crypto_init page_fault provider="
+        self.assertIn("xnu.crypto_init_error",classify(line+"absent")["counts"])
+        for other in ("unknown","present"):
+            self.assertEqual(classify(line+other)["counts"],{"xnu.vm_map_error":1})
+        self.assertNotIn("xnu.crypto_init_error",classify(
+            "RX STATE ticks=0 crypto_registered=0\npanic(cpu 0)")["counts"])
+
     def test_development_kernel_events(self):
         self.add("boot/public-host-24-fileset.a.log",
                  "RX STATE ticks=0 tasks=1 cpus=1 crypto_registered=0 threads=19 opmask=832\n"
