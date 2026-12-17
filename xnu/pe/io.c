@@ -6,6 +6,10 @@
 #include "io.h"
 #include "rx_linked.h"
 #include "../ryxunx_io.h"
+#if RX_HAS_MEMORY
+#include "ram.h"
+_Static_assert(RX_IO_BYTES == RX_RAM_PAGE_BYTES, "GPT transfer window");
+#endif
 _Static_assert(RX_IO_LIMIT == RX_IO_BYTES, "bounce window size");
 _Static_assert(RX_IO_GATE == RX_PLATFORM + RX_PLATFORM_TEXT - RX_IO_PAGE, "service page");
 
@@ -164,7 +168,11 @@ static int good_header(const unsigned char *h, uint64_t here, uint64_t other)
 
 static int table_crc(uint64_t lba, unsigned int bytes, uint32_t expected)
 {
+#if RX_HAS_MEMORY
+    unsigned char *block = rx_guest_page(rx_pages.fragment);
+#else
     unsigned char block[RX_IO_BYTES];
+#endif
     uint32_t crc = ~0U;
     while (bytes) {
         unsigned part = bytes > RX_IO_BYTES ? RX_IO_BYTES : bytes;
@@ -190,9 +198,13 @@ static int disk_probe(struct rx_context *active)
 #endif
     if (size < 68*512 || (size & 511)) return 50;
     uint64_t last = ((uint64_t)size>>9)-1;
+#if RX_HAS_MEMORY
+    unsigned char *h = rx_guest_page(rx_pages.low);
+    unsigned char *backup = rx_guest_page(rx_pages.high);
+#else
     unsigned char h[512], backup[512];
-    if (disk_read(h,sizeof(h),512) != sizeof(h) ||
-        disk_read(backup,sizeof(backup),last*512) != sizeof(backup)) return 51;
+#endif
+    if (disk_read(h,512,512) != 512 || disk_read(backup,512,last*512) != 512) return 51;
     if (!good_header(h,1,last) || !good_header(backup,last,1)) return 52;
     for (unsigned i=40; i<92; ++i)
         if ((i<72 || i>=80) && h[i] != backup[i]) return 53;
@@ -214,7 +226,7 @@ static int disk_probe(struct rx_context *active)
     if (((__typeof__(&linux64_disk_sync))RX_XNU_linux64_disk_sync)()) return 64;
 #endif
     r->disk_size = size;
-    for (unsigned i=0; i<sizeof(h); ++i) r->sector[i] = h[i];
+    for (unsigned i=0; i<sizeof(r->sector); ++i) r->sector[i] = h[i];
     return 0;
 }
 

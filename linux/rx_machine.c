@@ -54,6 +54,8 @@ struct rx_world {
 	struct fki_image_view image;
 	void *platform;
 	void *private_data, *video;
+	void *ram;
+	u64 ram_cookie;
 	void *dt_page;
 	u64 *dt_pte;
 	struct list_head tables;
@@ -123,6 +125,11 @@ module_param(darwin_ns, ulong, 0444);
 module_param(darwin_tsc, ulong, 0444);
 #endif
 
+static int map(struct rx_world *w, unsigned long va, u64 pa, u64 prot);
+#if RX_HAS_MEMORY
+#include "rx_ram.h"
+#endif
+
 /* fki_image_publish remains immutable. Only the world sees a private
  * copy of the development kernel's mutable data. All other build modes
  * retain the original read-only, non-executable staging contract. */
@@ -145,6 +152,9 @@ static int prepare_image(struct rx_world *w)
 	memcpy(w->dt_page, w->image.base + (RX_XNU_LATE - RX_XNU_LOW), PAGE_SIZE);
 	memcpy(w->private_data, w->image.base + (RX_XNU_RW - RX_XNU_LOW),
 	       RX_XNU_RW_END - RX_XNU_RW);
+#if RX_HAS_MEMORY
+	return ram_prepare(w);
+#endif
 #endif
 	return 0;
 }
@@ -257,6 +267,11 @@ static int build_space(struct rx_world *w)
 	rc = map(w, RX_XNU_TREE_ALIAS, w->channel.pa, RX_DATA);
 	if (rc)
 		return rc;
+#if RX_HAS_MEMORY
+	rc = ram_map(w);
+	if (rc)
+		return rc;
+#endif
 	for (i = 0; i < RX_VIDEO_BYTES; i += PAGE_SIZE) {
 		unsigned long pfn = vmalloc_to_pfn(w->video + i);
 
@@ -446,6 +461,13 @@ static int serve_disk(struct rx_world *w, struct rx_boot_record *r)
 		pr_err("ryxunx: disk transaction failed step=%u status=%llu vector=%llu\n",
 		       i, w->ctl->status, w->ctl->fault_vec);
 	fki_file_close(file);
+#if RX_HAS_MEMORY
+	if (!rc) {
+		rc = ram_verify(w, r);
+		if (rc)
+			pr_err("ryxunx: Darwin RAM validation failed (%d)\n", rc);
+	}
+#endif
 	return rc;
 }
 
@@ -548,6 +570,7 @@ static long verify_platform(void *arg)
 	r->frequency = fki_counter_frequency();
 	r->expected_abi = fki_version();
 	r->expected_image = w->image.bytes;
+	r->ram_cookie = w->ram_cookie;
 	if (rx_flatten(r))
 		return -EOVERFLOW;
 	w->ctl->mode = 1;
@@ -846,6 +869,7 @@ static void release_world(struct rx_world *w)
 	vfree(w->private_data);
 	vfree(w->dt_page);
 	vfree(w->video);
+	vfree(w->ram);
 	if (w->image.lease)
 		fki_image_put(&w->image);
 	else

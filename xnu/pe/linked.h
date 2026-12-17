@@ -9,6 +9,9 @@
 #define RX_ARGS (RX_PLATFORM + RX_PLATFORM_TEXT + RX_PLATFORM_CONST + 4096)
 _Static_assert(sizeof(boot_args) == 4096, "Tahoe boot arguments");
 _Static_assert(RX_XNU_TREE_ALIAS > RX_VM_MIN + RX_XNU_BYTES, "tree alias");
+#if RX_HAS_MEMORY
+#include "memory.inc"
+#endif
 
 static int linked_platform(struct rx_boot_record *r, int first)
 {
@@ -27,6 +30,12 @@ static int linked_platform(struct rx_boot_record *r, int first)
         ba->Revision = kBootArgsRevision;
         ba->Version = kBootArgsVersion;
         ba->efiMode = 64;
+#if RX_HAS_MEMORY
+        ba->PhysicalMemorySize = RX_RAM_BYTES;
+        ba->MemoryMap = RX_EFI_MAP_PA;
+        ba->MemoryMapSize = ba->MemoryMapDescriptorSize = sizeof(EfiMemoryRange);
+        ba->MemoryMapDescriptorVersion = 1;
+#endif
         ba->deviceTreeP = RX_XNU_TREE_ALIAS - RX_VM_MIN + RX_BOOT_SLOT +
                           offsetof(struct rx_boot_record, tree);
         ba->deviceTreeLength = r->length;
@@ -44,6 +53,10 @@ static int linked_platform(struct rx_boot_record *r, int first)
         ba->CommandLine[i] = 0;
         init(0, ba);
     }
+#if RX_HAS_MEMORY
+    int memory_status = linked_memory(r, ba, first);
+    if (memory_status) return memory_status;
+#endif
     if (args() != ba->CommandLine || ba->deviceTreeLength != r->length)
         return 21;
     r->parsed_cpus = 0;

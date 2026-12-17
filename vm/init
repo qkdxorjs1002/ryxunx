@@ -183,6 +183,13 @@ check_storage() {
     test "$calls" -eq "$((per*probes))"
     if test -e /io-enabled; then echo "RX PASS Darwin I/O disk=size+read+sync wake=$1"; fi
     echo "RX PASS FKI disk GPT=primary+backup probes=$probes calls=$calls wake=$1"
+    if test -e /darwin-memory; then
+        checks=$(cat "$dir/ram_checks")
+        remaining=$(cat "$dir/ram_free_pages")
+        test "$checks" -eq "$probes"
+        test "$remaining" -eq "$((16384-512-3))"
+        echo "RX PASS Darwin RAM pages=16384 free=$remaining large=512 checks=$checks wake=$1"
+    fi
 }
 
 check_clock() {

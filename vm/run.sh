@@ -136,6 +136,11 @@ if [[ ${RX_LINKED:-0} == 1 ]]; then
     rotate=0
     [[ $PANEL != portrait ]] || rotate=1
     grep -Fqx 'RX PASS linked PE refuses missing XNU' "$log"
+    if grep -Fqx '#define RX_HAS_MEMORY 1' "$OUT/modules/rx_linked.h"; then
+        [[ $(grep -c '^RX PASS Darwin RAM .* wake=0$' "$log") == 2 ]]
+        [[ $(grep -c '^RX PASS Darwin RAM ' "$log") == $((3+RX_IDLE)) ]]
+        grep -q "^RX PASS Darwin RAM .* wake=$((1+RX_IDLE))$" "$log"
+    fi
     [[ $(grep -c "^RX PASS linked Darwin=25 .* portrait=$rotate$" "$log") == 2 ]]
     if grep -Fqx '#define RX_HAS_MACHINE 1' "$OUT/modules/rx_linked.h"; then
         [[ $(grep -c '^RX PASS Darwin machine .* wake=0$' "$log") == 2 ]]

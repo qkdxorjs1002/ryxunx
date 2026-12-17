@@ -202,6 +202,13 @@ class TestReport(unittest.TestCase):
                                                   "darwin_one_second_ns":999999999})
         self.assertNotIn(PRIVATE, str(result))
 
+    def test_darwin_memory_accounting(self):
+        good = "RX PASS Darwin RAM pages=16384 free=15869 large=512 checks=26 wake=2"
+        found = classify("\n".join([good, good+" "+PRIVATE, good.replace("15869", "16384"),
+            "ryxunx: Darwin RAM validation failed (-71) "+PRIVATE]))
+        self.assertEqual(found["counts"], {"linux.darwin_ram":1, "linux.darwin_ram_error":1})
+        self.assertNotIn(PRIVATE, str(found))
+
     def test_xnu_services_and_open_provider_are_distinct(self):
         result=classify("RX PASS Darwin I/O disk=size+read+sync wake=2\n"
                         "RX PASS Darwin I/O tablet+keyboard xnu0-ARP wake=1\n"

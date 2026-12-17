@@ -27,6 +27,8 @@ RULES = {
     "linux.linked_guard": r"^RX PASS linked PE refuses missing XNU$",
     "linux.xnu_machine": r"^RX PASS Darwin machine cpus=\d{1,3} slots=\d{1,5} mask=\d{1,4} ns=\d{9,10} ticks=\d{1,12} checks=\d{1,3} wake=[012]$",
     "linux.xnu_machine_error": r"ryxunx: CPU validation failed",
+    "linux.darwin_ram": r"^RX PASS Darwin RAM pages=16384 free=15869 large=512 checks=[1-9]\d{0,2} wake=[012]$",
+    "linux.darwin_ram_error": r"ryxunx: Darwin RAM validation failed \(-?\d{1,6}\)",
     "linux.linked_error": r"ryxunx: (?:platform entry failed|development PE guest rip=)",
     "linux.xsave": r"^RX PASS XSAVE64/XRSTOR64 opmask=(?:832|1088) length=(?:2432|2688) k7\+zmm4\+zmm31$",
     "linux.fki_cpu": r"^RX PASS FKI separate-space pages=",

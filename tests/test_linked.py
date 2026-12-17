@@ -163,6 +163,34 @@ class DevelopmentBoot(unittest.TestCase):
         self.path.write_bytes(image)
         self.assertIn("RX_HAS_BATTERY 1",linked.header(self.path,digest(image)))
 
+    def test_hosted_pmap_requires_full_measured_group(self):
+        entries = {name[1:]:TEXT+P+112+8*i for i,name in enumerate(
+            linked.MACHINE+linked.SERVICES+linked.BATTERY+linked.MEMORY)}
+        entries["rx_fki_console_write"] = TEXT+P+400
+
+        def render(table):
+            image = kernel(**table)
+            self.path.write_bytes(image)
+            return linked.header(self.path,digest(image))
+
+        self.assertIn("RX_HAS_MEMORY 1",render(entries))
+        old = dict(entries)
+        del old[linked.MEMORY[0][1:]]
+        header = render(old)
+        self.assertIn("RX_HAS_MEMORY 0",header)
+        self.assertNotIn("RX_XNU_pmap_next_page",header)
+        for sym in linked.MEMORY[1:]:
+            missing = dict(entries)
+            del missing[sym[1:]]
+            with self.subTest(symbol=sym), self.assertRaisesRegex(ValueError,"XNU memory entry"):
+                render(missing)
+        entries["pmap_free_pages"] = entries["pmap_valid_page"]
+        with self.assertRaisesRegex(ValueError,"XNU memory entry"):
+            render(entries)
+        entries["pmap_free_pages"] = CONST+32
+        with self.assertRaisesRegex(ValueError,"XNU memory entry"):
+            render(entries)
+
     def test_wrong_cpu_entry_layout_and_writable_code(self):
         for location,fmt,value in [(4,"I",0x100000c),(12,"I",m.FILESET),
                                    (32+56,"I",7),(6*P+8,"Q",CONST),
