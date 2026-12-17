@@ -27,6 +27,7 @@ cc -std=gnu11 -Wall -Wextra -Werror -O2 -pthread -Ilinux xnu/power_test.c -o "$O
 cc -std=gnu11 -Wall -Wextra -Werror -O2 xnu/xsave_test.c -o "$OUT/xsave-test"
 "$OUT/xsave-test"
 bash tools/pe-test.sh
+bash tools/memory-test.sh
 bash tools/console-test.sh
 bash tools/display.sh
 bash boot/build.sh
