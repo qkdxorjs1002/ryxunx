@@ -137,6 +137,12 @@ if [[ ${RX_LINKED:-0} == 1 ]]; then
         [[ $(grep -c '^RX PASS Darwin machine ' "$log") == $((3+RX_IDLE)) ]]
         grep -q "^RX PASS Darwin machine .* wake=$((1+RX_IDLE))$" "$log"
     fi
+    if grep -Fqx '#define RX_HAS_IO 1' "$OUT/modules/rx_linked.h"; then
+        [[ $(grep -c '^RX PASS Darwin I/O disk=size+read+sync ' "$log") == $((3+RX_IDLE)) ]]
+        for ((epoch=0; epoch<2+RX_IDLE; ++epoch)); do
+            grep -Fqx "RX PASS Darwin I/O tablet+keyboard xnu0-ARP wake=$epoch" "$log"
+        done
+    fi
     if grep -Fqx '#define RX_HAS_CONSOLE 1' "$OUT/modules/rx_linked.h"; then
         [[ $(grep -c '^RX PASS XNU console glyphs' "$log") == $((2+RX_IDLE)) ]]
         if [[ $RX_MIRROR == 1 ]]; then

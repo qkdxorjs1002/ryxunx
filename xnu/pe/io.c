@@ -13,6 +13,9 @@ _Static_assert(LINUX64_ABI_VERSION == 8, "review LINUX64 call protocol");
 _Static_assert((int)LINUX64_CALL_DISK_RW == RX_DISK_RW &&
                (int)LINUX64_CALL_DISK_SIZE == RX_DISK_SIZE &&
                (int)LINUX64_CALL_DISK_SYNC == RX_DISK_SYNC, "disk call numbers");
+_Static_assert((int)LINUX64_CALL_NET_RECV == RX_NET_RECV &&
+               (int)LINUX64_CALL_NET_SEND == RX_NET_SEND &&
+               (int)LINUX64_CALL_INPUT_READ == RX_INPUT_READ, "device call numbers");
 struct rx_context {
     uintptr_t parent, child;
     struct rx_io *wire;
@@ -43,7 +46,7 @@ static long issue(unsigned int op, uint64_t pos, uint64_t size)
     rx_coop_yield(&ctx);
     if (w->state != RX_IO_REPLY || w->op != op || w->version != RX_IO_VERSION ||
         w->write || w->offset != pos || w->length != size || w->sequence != seq ||
-        w->session != ctx.session || w->reserved || w->result < 0)
+        w->session != ctx.session || w->reserved)
         return -1;
     return w->result;
 }
@@ -86,6 +89,24 @@ int rx_io_gate(unsigned int op, void *request)
         struct linux64_rw_req *q = request;
         if (q->write) q->result = -30; /* read-only VM drive */
         else q->result = disk_bytes(q->buf,q->len,q->off);
+        return 0;
+    }
+    case LINUX64_CALL_DISK_SYNC:
+        *(int64_t *)request = issue(op,0,0);
+        return 0;
+    case LINUX64_CALL_NET_SEND:
+    case LINUX64_CALL_NET_RECV:
+    case LINUX64_CALL_INPUT_READ: {
+        struct linux64_buf_req *q = request;
+        if (!q->buf || !q->len || q->len > RX_IO_BYTES) return -1;
+        if (op == LINUX64_CALL_NET_SEND)
+            for (unsigned i=0; i<q->len; ++i)
+                ctx.wire->data[i] = ((unsigned char *)q->buf)[i];
+        q->result = issue(op,0,q->len);
+        if (q->result > (long)q->len) return -1;
+        if (op != LINUX64_CALL_NET_SEND && q->result > 0)
+            for (long i=0; i<q->result; ++i)
+                ((unsigned char *)q->buf)[i] = ctx.wire->data[i];
         return 0;
     }
     default:
@@ -189,28 +210,36 @@ static int disk_probe(struct rx_context *active)
     unsigned char a[8], b[8];
     if (disk_read(a,8,4096) != 8 || disk_read(b,8,512) != 8 ||
         quad(b) != quad(h) || quad(a) == quad(h)) return 63;
+#if RX_HAS_IO
+    if (((__typeof__(&linux64_disk_sync))RX_XNU_linux64_disk_sync)()) return 64;
+#endif
     r->disk_size = size;
     for (unsigned i=0; i<sizeof(h); ++i) r->sector[i] = h[i];
     return 0;
 }
 
-int rx_disk_job(struct rx_context *active)
+#if RX_HAS_IO
+#include "device_test.h"
+#endif
+
+int rx_io_job(struct rx_context *active)
 {
 #if RX_HAS_IO
     int (*activate)(unsigned int,unsigned int) = (void *)RX_XNU_rx_fki_io_activate;
     if (activate(LINUX64_ABI_VERSION,1)) return 61;
-#endif
-    int rc = disk_probe(active);
-#if RX_HAS_IO
+    int rc = active->phase == RX_REQUEST_DEVICES ? device_probe() : disk_probe(active);
     if (activate(LINUX64_ABI_VERSION,0)) return 62;
+#else
+    int rc = disk_probe(active);
 #endif
     return rc;
 }
 
-int rx_disk_step(struct rx_boot_record *r, struct rx_io *io)
+int rx_io_step(struct rx_boot_record *r, struct rx_io *io)
 {
-    if (!r || !io || !r->session ||
-        (r->request != RX_REQUEST_GPT && r->request != RX_REQUEST_CHECK_DISK)) return 57;
+    if (!r || !io || !r->session) return 57;
+    if (r->request != RX_REQUEST_GPT && r->request != RX_REQUEST_CHECK_DISK &&
+        !(RX_HAS_IO && r->request == RX_REQUEST_DEVICES)) return 57;
     if (ctx.child) {
         if (io != ctx.wire || r != ctx.record || r->request != ctx.phase ||
             r->session != ctx.session || io->state != RX_IO_REPLY) return 58;

@@ -10,6 +10,8 @@
  * No user-supplied entry points or Linux pointers.
  */
 #include <linux/cpu.h>
+#include <linux/capability.h>
+#include <linux/delay.h>
 #include <linux/dmi.h>
 #include <linux/io.h>
 #include <linux/mm.h>
@@ -411,7 +413,10 @@ static int serve_disk(struct rx_world *w, struct rx_boot_record *r)
 			io->result = bytes;
 		} else {
 			cookie = fki_enter(NULL, NULL);
-			io->result = fki_file_rw(file, 0, io->data, io->length, io->offset);
+			if (io->op == RX_DISK_SYNC)
+				io->result = fki_file_sync(file);
+			else
+				io->result = fki_file_rw(file, 0, io->data, io->length, io->offset);
 			fki_leave(cookie, NULL);
 		}
 		io->state = RX_IO_REPLY;
@@ -618,6 +623,9 @@ static long verify_pages(void *arg)
 
 static struct rx_world active;
 static DEFINE_MUTEX(video_lock);
+#if RX_HAS_IO
+#include "rx_devices.h"
+#endif
 #if RX_HAS_CONSOLE
 /* The upstream viewer consumes an immutable XRGB image followed by
  * a 16-byte frame descriptor. No mmap, writes or host pointers. */
@@ -832,6 +840,15 @@ static int __init rx_machine_init(void)
 			fki_power_unbind(&power_ops);
 	}
 #endif
+#if RX_HAS_IO
+	if (!rc) {
+		rc = misc_register(&device_sample_dev);
+		if (rc) {
+			misc_deregister(&console_dev);
+			fki_power_unbind(&power_ops);
+		}
+	}
+#endif
 	if (rc) {
 		release_world(w);
 		return rc;
@@ -844,6 +861,9 @@ static int __init rx_machine_init(void)
 
 static void __exit rx_machine_exit(void)
 {
+#if RX_HAS_IO
+	misc_deregister(&device_sample_dev);
+#endif
 #if RX_HAS_CONSOLE
 	misc_deregister(&console_dev);
 #endif

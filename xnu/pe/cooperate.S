@@ -38,7 +38,7 @@ rx_coop_step:
     movq %rdi,%r12
     subq $4096,%rsp
     andq $-16,%rsp
-    call rx_disk_job
+    call rx_io_job
     movq 0(%r12),%rsp
     movq $0,0(%r12)
     restore

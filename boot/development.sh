@@ -80,4 +80,7 @@ fi
 grep -aq 'Darwin Kernel Version .*DEVELOPMENT_X86_64' "$log" ||
     { echo 'RX FAIL no open XNU kernel banner' >&2; exit 1; }
 echo 'RX REACHED public XNU kernel banner, no root or userspace tested'
-[[ $rc == 0 || $rc == 124 ]]
+if [[ $rc == 124 ]]; then
+    echo 'RX FAIL diskless test timed out after the kernel banner' >&2
+fi
+exit "$rc"

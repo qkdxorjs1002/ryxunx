@@ -78,6 +78,8 @@ def header(path, expected):
           and not path.is_symlink() and path.stat().st_size <= LIMIT, "expected local XNU build")
     image = path.read_bytes()
     validate(image, expected)
+    check(b"ryxunx-diskless-only" not in image and b"_rx_provider_ready" not in image,
+          "diskless provider requires the development VM")
     check(b"Darwin Kernel Version 25.5.0:" in image, "unexpected development kernel version")
     low, staged, text, data, const = layout(image)
     first, end = text[b"__TEXT"]
@@ -99,7 +101,7 @@ def header(path, expected):
               "incomplete or invalid XNU machine entry")
     services = [table[n] for n in SERVICES if n in table]
     if services:
-        check(machine and len(set(services)) == len(SERVICES) and
+        check(console and machine and len(set(services)) == len(SERVICES) and
               all(first <= a < end and list(table.values()).count(a) == 1 for a in services),
               "incomplete or invalid XNU I/O entry")
     page = table["_DTRootNode"] & -PAGE

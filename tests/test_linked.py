@@ -130,9 +130,17 @@ class DevelopmentBoot(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"machine entry"):
                 linked.header(self.path,digest(invalid))
 
+    def test_diskless_provider_never_enters_the_hosted_loader(self):
+        data=self.image.copy()
+        data[P+1500:P+1500+len(b"ryxunx-diskless-only")] = b"ryxunx-diskless-only"
+        self.path.write_bytes(data)
+        with self.assertRaisesRegex(ValueError,"diskless provider"):
+            linked.header(self.path,digest(data))
+
     def test_io_calls_must_be_a_complete_group(self):
         entries = {name[1:]:TEXT+P+128+8*i
                    for i,name in enumerate(linked.MACHINE+linked.SERVICES)}
+        entries["rx_fki_console_write"] = TEXT+P+400
         image = kernel(**entries)
         self.path.write_bytes(image)
         self.assertIn("RX_HAS_IO 1",linked.header(self.path,digest(image)))

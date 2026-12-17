@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: APSL-2.0 */
+/* Native test bindings. This include directory is never on the VM's
+ * compilation path. All addresses are local C functions in the test. */
+#ifndef RX_TEST_IO
+#error "native I/O test only"
+#endif
+#define RX_HAS_IO 1
+#define RX_XNU_rx_fki_io_activate ((uintptr_t)rx_fki_io_activate)
+#define RX_XNU_linux64_disk_size ((uintptr_t)linux64_disk_size)
+#define RX_XNU_linux64_disk_rw ((uintptr_t)linux64_disk_rw)
+#define RX_XNU_linux64_disk_sync ((uintptr_t)linux64_disk_sync)
+#define RX_XNU_linux64_input_read ((uintptr_t)linux64_input_read)
+#define RX_XNU_linux64_net_send ((uintptr_t)linux64_net_send)
+#define RX_XNU_linux64_net_recv ((uintptr_t)linux64_net_recv)

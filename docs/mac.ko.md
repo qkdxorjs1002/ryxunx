@@ -105,6 +105,14 @@ BGRA8 화면 세 장의 모든 픽셀을 대조합니다. 원격 시험과 같�
 
 ## 공개 소스 러너의 결과 수신
 
+기본값에서는 `diskless_provider`를 끈 채로 둡니다. 별도 개발 시험에서 이 옵션을 켜면
+원본의 [공개 공급자](https://github.com/AFK-surf/xnulinux/blob/4c58c382bd8b6af9bd6dafa00ad39a93c5640ff0/docs/corecrypto.md)와
+[Mbed TLS 3.6.8](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.8)을
+공개 개발 커널에 함께 컴파일합니다. 별도 Mac에서 같은 빌드는
+`RX_DISKLESS_PROVIDER=1 bash mac/kernel.sh`로 실행합니다. KDK를 지정한 경우 거부합니다.
+개발 VM의 UEFI 시드와 CPU 난수원, CTR-DRBG를 사용하며 원본의 자체 시험과
+XNU의 등록 절차를 유지합니다. macOS 설치·로그인이나 실사용 보안 검증에는 쓰지 마세요.
+
 `Intel XNU` 워크플로를 수동으로 실행할 때만 선택적으로 age 공개 수신자를 넣습니다.
 공개 수신자를 지정하면 직접 컴파일한 공개 커널 한 파일만 암호화해 하루간 저장합니다.
 일반 푸시와 공개 수신자 없는 실행은 결과 파일을 업로드하지 않습니다.

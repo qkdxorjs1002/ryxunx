@@ -25,7 +25,7 @@ static int stream(enum fault fault)
     r.session = 0x429144;
     unsigned steps = 0;
     for (;;) {
-        int err = rx_disk_step(&r,&wire);
+        int err = rx_io_step(&r,&wire);
         if (err || wire.state == RX_IO_COMPLETE) {
             assert(wire.state == RX_IO_COMPLETE);
             if (err) assert(!r.disk_size && !r.sector[0]);
@@ -52,7 +52,7 @@ static int stream(enum fault fault)
         wire.state = RX_IO_REPLY;
         if (fault == WRONG_PHASE && steps == 2) {
             r.request = RX_REQUEST_CHECK_DISK;
-            assert(rx_disk_step(&r,&wire) == 58);
+            assert(rx_io_step(&r,&wire) == 58);
             r.request = RX_REQUEST_GPT;
         }
     }
@@ -66,7 +66,7 @@ int main(int argc,char **argv)
     assert(fd>=0 && !fstat(fd,&st) && S_ISREG(st.st_mode));
     bytes = st.st_size;
     assert(stream(NONE)==0);
-    assert(rx_disk_step(&r,&wire)==59);
+    assert(rx_io_step(&r,&wire)==59);
     assert(stream(SHORT_READ)==51);
     assert(stream(OLD_REPLY)==51);
     assert(stream(WRONG_SESSION)==51);
@@ -99,6 +99,19 @@ int main(int argc,char **argv)
     wire.length=512;
     wire.op=RX_DISK_SYNC;
     assert(!rx_read_request(&wire,1,2,bytes));
+    assert(!rx_device_request(&wire,1,2));
+    wire.length=0;
+    assert(rx_read_request(&wire,1,2,bytes));
+    wire.op=RX_NET_SEND;
+    wire.length=42;
+    assert(!rx_read_request(&wire,1,2,bytes));
+    assert(rx_device_request(&wire,1,2));
+    wire.op=RX_INPUT_READ;
+    assert(!rx_device_request(&wire,1,2));
+    wire.length=512;
+    assert(rx_device_request(&wire,1,2));
+    wire.offset=1;
+    assert(!rx_device_request(&wire,1,2));
     puts("RX PASS synchronous disk ABI calls=13 GPT=primary+backup short/stale/overflow/write rejected");
     return 0;
 }

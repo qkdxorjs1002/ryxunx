@@ -78,6 +78,10 @@ def milestones(monitor, table):
         crypto = read_word(monitor, table, "_g_crypto_funcs")
         if crypto is not None:
             status["crypto_registered"] = int(crypto != 0)
+        if "_rx_provider_ready" in table:
+            ready = read_word(monitor, table, "_rx_provider_ready", "w")
+            if ready in (0,1):
+                status["open_provider_ready"] = ready
         status["threads"] = read_word(monitor, table, "_threads_count", "w")
         status["opmask"] = read_word(monitor, table, "_fp_avx512_offset", "w")
     values = " ".join(f"{k}={v}" for k, v in status.items() if v is not None)

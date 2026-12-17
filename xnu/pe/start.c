@@ -175,13 +175,22 @@ int rx_platform_start(struct rx_boot_record *r, struct rx_io *io) {
         r->length>sizeof(r->tree)) return 1;
     if (r->request == RX_REQUEST_PARK || r->request == RX_REQUEST_WAKE)
         return restore_state(r);
+#if RX_HAS_IO
+    if (r->request == RX_REQUEST_DEVICES) {
+        if (saved.phase != RX_REQUEST_FINISHED || r->session != saved.session ||
+            r->wake_count != saved.wakes) return 65;
+        int rc = rx_io_step(r,io);
+        if (!rc && io->state == RX_IO_COMPLETE) r->request = RX_REQUEST_FINISHED;
+        return rc;
+    }
+#endif
     if (r->request == RX_REQUEST_POWER) {
         if (saved.phase != RX_REQUEST_POWER || !power_valid(r)) return 7;
         saved.phase = r->request = RX_REQUEST_GPT;
         return 0;
     }
     if (r->request == RX_REQUEST_GPT || r->request == RX_REQUEST_CHECK_DISK) {
-        int rc = rx_disk_step(r,io);
+        int rc = rx_io_step(r,io);
         if (rc || io->state != RX_IO_COMPLETE) return rc;
         return probe_disk(r);
     }

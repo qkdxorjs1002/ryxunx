@@ -190,6 +190,19 @@ class TestReport(unittest.TestCase):
                                                   "darwin_one_second_ns":999999999})
         self.assertNotIn(PRIVATE, str(result))
 
+    def test_xnu_services_and_open_provider_are_distinct(self):
+        result=classify("RX PASS Darwin I/O disk=size+read+sync wake=2\n"
+                        "RX PASS Darwin I/O tablet+keyboard xnu0-ARP wake=1\n"
+                        "ryxunx: device transaction failed step=4 " + PRIVATE)
+        self.assertEqual(result["counts"],{"linux.darwin_disk":1,"linux.darwin_devices":1,
+                                            "linux.darwin_devices_error":1})
+        self.assertNotIn(PRIVATE,str(result))
+        provider=classify("RX EFI RNG raw seed available\n"
+                          "RX PROVIDER ryxunx-diskless-only selftest=passed\n"
+                          "RX STATE ticks=1 crypto_registered=1 open_provider_ready=1")
+        self.assertEqual(provider["counts"],{"xnu.boot_seed":1,"xnu.open_provider":1})
+        self.assertEqual(provider["measurements"],{"crypto_registered":1,"open_provider_ready":1})
+
     def test_gpt_errors_and_counts(self):
         result = classify("RX PASS FKI disk GPT=primary+backup probes=26 calls=338 wake=2\n"
                           "ryxunx: disk transaction failed step=2 " + PRIVATE)

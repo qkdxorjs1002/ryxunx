@@ -91,6 +91,14 @@ show_console() {
     sleep 4
     kill -TERM "$presenter"
     wait "$presenter"
+    if test -e /io-enabled; then
+        test -c /dev/ryxunx-vm-input
+        test "$(stat -c %s /run/input)" -le 4096
+        # Only the VM's synthetic input, never the Windows host's devices.
+        cat /run/input > /dev/ryxunx-vm-input
+        test "$(cat /sys/module/rx_machine_test/parameters/device_probes)" -eq "$(($1+1))"
+        echo "RX PASS Darwin I/O tablet+keyboard xnu0-ARP wake=$1"
+    fi
     rm /run/frame /run/input
 }
 visual_test() {
@@ -133,7 +141,10 @@ check_storage() {
     probes=$(cat "$dir/storage_probes")
     calls=$(cat "$dir/storage_calls")
     test "$probes" -eq "$((cpus+$1))"
-    test "$calls" -eq "$((13*probes))"
+    per=13
+    if test -e /io-enabled; then per=14; fi
+    test "$calls" -eq "$((per*probes))"
+    if test -e /io-enabled; then echo "RX PASS Darwin I/O disk=size+read+sync wake=$1"; fi
     echo "RX PASS FKI disk GPT=primary+backup probes=$probes calls=$calls wake=$1"
 }
 

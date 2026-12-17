@@ -54,6 +54,8 @@ Windows에서는 현재 PC의 장치 상태와 Debian WSL의 `~/ryxunx-lab/out` 
 `linux.linked_pe`는 직접 빌드한 커널의 초기 플랫폼 함수를 호출한 결과입니다.
 `linux.xnu_machine`은 같은 커널의 CPU 및 시간 변환 대조 결과,
 `linux.fki_gpt`는 기본·백업 파티션 표를 다시 읽어 검사한 결과입니다.
+`linux.darwin_disk`와 `linux.darwin_devices`는 Darwin 내부의 여섯 함수를 통해
+각각 저장장치 요청과 입력·가상망 요청이 완료됐다는 뜻입니다.
 `xnu.crypto_init_error`는 디스크 없는 공개 빌드에서 메모리 맵 초기화 도중
 페이지 오류가 났고 암호 서비스가 등록되지 않았음을 함께 확인한 경우에만 남습니다.
 이 경우 [KDK 확인 절차](mac.ko.md)를 참고하세요. 등록 상태를 읽지 못했거나

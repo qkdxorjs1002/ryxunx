@@ -19,3 +19,6 @@ cc -std=gnu11 -Wall -Wextra -Werror -Ilinux -Wl,--gc-sections -pie \
 cc -std=gnu11 -Wall -Wextra -Werror -Ilinux -I xnu/pe \
     xnu/pe/io_test.c "$pe/io.o" "$pe/cooperate.o" -o "$temp/io"
 "$temp/io" "$temp/disk.raw"
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -mno-red-zone -Ilinux -Itests/pe \
+    -Iupstream/xnu-patches/include tests/pe/services.c "$pe/cooperate.o" -o "$temp/services"
+"$temp/services" "$temp/disk.raw"
