@@ -41,6 +41,23 @@ def replace_section(src, start, end, replacement):
     return src[:a] + replacement + src[b:]
 
 
+def osfmk_services(unit, text):
+    # These objects build as part of osfmk. Importing BSD's libkern.h
+    # or the IOKit kext API here mixes the two clock_t and daddr_t ABIs.
+    services = {
+        "cc_kext.c": (("#include <libkern/libkern.h>", "#include <kern/misc_protos.h>"),),
+        "cc_platform.c": (
+            ("#include <IOKit/IOLib.h>", "#include <kern/kalloc.h>"),
+            ("IOMallocZeroData(bytes)", "kalloc_data(bytes, Z_WAITOK | Z_ZERO)"),
+            ("IOFreeData(b, bytes);", "kfree_data(b, bytes);"),
+        ),
+    }
+    for old, new in services.get(unit, ()):
+        check(text.count(old) == 1, f"Review XNULinux platform services in {unit}")
+        text = text.replace(old, new)
+    return text
+
+
 def configure(source, mbed):
     check(not any(os.environ.get(k) for k in ("KDKROOT","XNU_EXTRA_HEADERS","TRUSTCACHE_HEADERS")),
           "Do not mix the open diskless profile and KDK builds")
@@ -86,7 +103,8 @@ def configure(source, mbed):
     units = {"rxmb_"+f:(mbed/"library"/f).read_text() for f in files}
     for unit in sorted(FAMILY.glob("cc_*.c")):
         name = "rx_"+unit.name
-        units[name] = body+(ADAPTER/"startup.inc").read_text() if unit.name=="cc_kext.c" else unit.read_text()
+        text = body+(ADAPTER/"startup.inc").read_text() if unit.name=="cc_kext.c" else unit.read_text()
+        units[name] = osfmk_services(unit.name, text)
     cfg = source/"osfmk/conf/files.x86_64"
     recipe = source/"osfmk/conf/Makefile.template"
     with cfg.open("a") as manifest, recipe.open("a") as rules:
