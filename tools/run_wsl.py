@@ -56,12 +56,15 @@ def main():
     cli.add_argument("--cpu-percent",type=int,default=0,help="Shared VM quota, 100 = one logical CPU. Default 0 skips the quota.")
     cli.add_argument("--kc-data",action="store_true",help="also read the local Intel KC as non-executable data")
     cli.add_argument("--mirror",action="store_true",help="verify a second KMS output at 1920x1080")
+    cli.add_argument("--drivers",action="store_true",help="test GPD Linux modules and privately cached Debian firmware in the VM")
     cli.add_argument("--open-xnu",nargs=2,metavar=("RUN_ID","SHA256"),
                      help="bind a locally decrypted open XNU test build to this VM")
     cli.add_argument("--tcg",action="store_true",help="use QEMU CPU emulation instead of KVM")
     args=cli.parse_args()
     if args.mirror and args.mode not in ("linux","portrait","check","gpu-air"):
         cli.error("a second scanout requires a Linux/FKI VM test")
+    if args.drivers and args.mode not in ("linux","portrait","check","gpu-air"):
+        cli.error("the GPD devices profile requires a Linux/FKI VM test")
     if args.open_xnu and (args.mode not in ("linux","portrait","check","development","gpu-air") or
             args.kc_data or args.tcg or not re.fullmatch("[1-9][0-9]{0,19}",args.open_xnu[0])
             or not re.fullmatch("[a-f0-9]{64}",args.open_xnu[1])):
@@ -100,8 +103,12 @@ def main():
             drop=["/usr/bin/setpriv","--reuid="+uid,"--regid="+gid,"--clear-groups",
                   "--no-new-privs","--reset-env"]
             command=limited(drop,args.cpu_percent)
-        if args.mirror:
-            command+=["/usr/bin/env","RX_MIRROR=1"]
+        if args.mirror or args.drivers:
+            command+=["/usr/bin/env"]
+            if args.mirror:
+                command+=["RX_MIRROR=1"]
+            if args.drivers:
+                command+=["RX_DRIVERS=1"]
         command+=["/bin/bash","tools/wsl-lab.sh",args.mode,"tcg" if args.tcg else "kvm",
                   "open" if args.open_xnu else "kc" if args.kc_data else "fixture"]
         if args.open_xnu:

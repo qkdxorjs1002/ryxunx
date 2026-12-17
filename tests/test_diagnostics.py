@@ -212,6 +212,13 @@ class TestReport(unittest.TestCase):
         self.assertEqual(evidence["counts"], {"linux.nmi_roundtrip":1,"linux.nmi_error":1})
         self.assertNotIn(PRIVATE,str(evidence))
 
+    def test_monitor_copy_is_not_a_second_panic(self):
+        panic = 'panic(cpu 0 caller 0x1234): Unable to find driver for this platform: "ACPI". @IOPlatformExpert.cpp:2365'
+        for lines,count in (([panic,"XNU | "+panic],1),(["XNU | "+panic],1),([panic,panic],2)):
+            events = classify("\r\n".join(lines))
+            self.assertEqual(events["counts"], {"kernel.panic":count,"xnu.platform_driver_error":count})
+            self.assertNotIn("0x1234",str(events))
+
     def test_diskless_acpi_and_routed_frames(self):
         event = classify("\n".join((
             "RX PASS Darwin network WPA2 tx=11 rx=7 loss=0",
@@ -227,6 +234,13 @@ class TestReport(unittest.TestCase):
                      "kernel.panic","xnu.platform_driver_error","xnu.q35_madt","xnu.q35_online"):
             self.assertEqual(event["counts"].get(name),1,name)
         self.assertNotIn("0x123456",str(event))
+        self.assertNotIn(PRIVATE,str(event))
+
+    def test_device_profile_stays_distinct_from_active_hardware(self):
+        event = classify("\n".join(f"RX PASS GPD modules=19 firmware=738 phase={mode}"
+                                   for mode in ("boot","s2idle","S3",PRIVATE)))
+        self.assertEqual(event["counts"], {"linux.gpd_boot":1,"linux.gpd_s2idle":1,"linux.gpd_s3":1})
+        self.assertEqual(event["measurements"], {"gpd_firmware_files":738})
         self.assertNotIn(PRIVATE,str(event))
 
     def test_darwin_memory_accounting(self):

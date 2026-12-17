@@ -42,6 +42,20 @@ test "$((bar_start))" -gt 0 && test "$((bar_end))" -le 4294967295 &&
     }
 if test "$(cat "$telemetry/enable")" = 0; then echo 1 >"$telemetry/enable"; fi
 while read -r module; do insmod "$module"; done </drivers
+verify_drivers() {
+    test -e /driver-targets || return 0
+    number=0
+    while read -r driver; do
+        test -d "/sys/module/$driver" || { echo "RX FAIL GPD module $driver"; exit 1; }
+        number=$((number+1))
+    done </driver-targets
+    test "$number" -gt 0
+    test -s /driver-checksums
+    sha256sum -cs /driver-checksums
+    blobs=$(wc -l </driver-checksums)
+    echo "RX PASS GPD modules=$number firmware=$blobs phase=$1"
+}
+verify_drivers boot
 # Device discovery is asynchronous. Bound the wait and assert actual nodes.
 timeout 12 sh -c 'until test -b /dev/nvme0n1 && test -d /sys/class/net/eth0 &&
     test -e /dev/dri/card0 && grep -qi "usb tablet" /proc/bus/input/devices &&
@@ -244,6 +258,7 @@ resume_check() {
     echo "RX PASS FKI battery=$level% ac=$online charging=$charging uv=$uv"
     check_capacity "$online"
     echo "RX PASS retained PE session, SecureDT, power and NVMe-GPT after $mode"
+    verify_drivers "$mode"
     # Verify traffic, not just the node. Also compare the USB topology
     # before/after sleep so re-enumeration is visible to diagnostics.
     timeout 12 sh -c 'until grep -qi "usb tablet" /proc/bus/input/devices &&

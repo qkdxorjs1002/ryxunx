@@ -24,6 +24,9 @@ RULES = {
     "linux.darwin_lan": r"^RX PASS Darwin network e1000e tx=(?:[6-9]|[1-9]\d{1,6}) rx=(?:[6-9]|[1-9]\d{1,6}) loss=0$",
     "linux.darwin_frame_error": r"ryxunx: Darwin frame transaction failed \(-?\d+\)",
     "linux.madt": r"^RX PASS Q35 MADT enabled=[1-9]\d? ioapics=1$",
+    "linux.gpd_boot": r"^RX PASS GPD modules=19 firmware=[1-9]\d{0,4} phase=boot$",
+    "linux.gpd_s2idle": r"^RX PASS GPD modules=19 firmware=[1-9]\d{0,4} phase=s2idle$",
+    "linux.gpd_s3": r"^RX PASS GPD modules=19 firmware=[1-9]\d{0,4} phase=S3$",
     "linux.darwin_devices_error": r"ryxunx: device transaction failed",
     "linux.kc_staged": r"^RX PASS Intel Mach-O staged",
     "linux.image_nx": r"^RX PASS data-only image NX$",
@@ -146,6 +149,7 @@ PATTERNS = tuple((name, re.compile(pattern, re.I)) for name, pattern in RULES.it
 FAILURES = {k for k in RULES if k.endswith(("_error", "_timeout", "_exit"))} | {
     "kernel.panic", "cpu.unsupported", "test.failed", "linux.xhci_reinit"}
 NUMBERS = {
+    "gpd_firmware_files": (r"^RX PASS GPD modules=19 firmware=([1-9]\d{0,4}) phase=(?:boot|s2idle|S3)$", 99999),
     "darwin_pe_cpus": (r"^RX PASS linked Darwin=25 .* cpus=(\d{1,3}) portrait=[01]$", 256),
     "darwin_cpu_slots": (r"^RX PASS Darwin machine .* slots=(\d{1,5})\b", 32768),
     "darwin_opmask": (r"^RX PASS Darwin machine .* mask=(832|1088)\b", 1088),
@@ -173,10 +177,18 @@ FAST = re.compile(r"RX |RX_|xnu-vt|amdgpu|iwlwifi|r8169|r8125|e1000e|bluetooth|b
 def classify(data):
     counts = Counter()
     recent = deque(maxlen=16)
+    serial_panics = deque(maxlen=16)
     observations = {}
     first_issue = None
     for line_number, original in enumerate(data.split("\n"), 1):
         line = original[:2048].strip()
+        # The boot monitor can read the same panic from XNU's diagnostic
+        # buffer after it has already appeared on the serial port. Only
+        # suppress the monitor copy. Two real serial events remain two.
+        if line.startswith("panic(cpu "):
+            serial_panics.append("".join(c if c.isprintable() else " " for c in line[:300]).strip())
+        elif line.startswith("XNU | ") and line[6:].strip() in serial_panics:
+            continue
         if (not FAST.search(line) and not line.startswith(("255 clients:", "more blobs than","FAIL vk"))
                 and not re.search(r"PKDownloadError|g_crypto_funcs|corecrypto",line,re.I)):
             continue

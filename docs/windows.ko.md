@@ -45,6 +45,27 @@ WSL의 cgroup v2가 20ms마다 13ms의 CPU 시간을 배정합니다.
 `--cpu-percent 0`은 새 프로세스에 한도 적용을 생략합니다. 이미 실행 중인 VM의 한도는 유지됩니다.
 `cpu.max`가 제공되지 않는 환경에서 제한을 요청하면 실행을 중단합니다.
 
+## 이 PC의 장치 구성으로 검사하기
+
+`Run-VM.cmd linux --drivers --mirror`는 GPD Pocket 4에서 읽은 PCI 클래스와 USB 인터페이스,
+ACPI 호환 ID를 선택한 Linux 커널의 `modules.alias`와 대조합니다. `portrait`, `check`,
+`gpu-air`에도 `--drivers`를 붙일 수 있습니다. `--open-xnu`와 함께 쓰면 장치 검사와
+공개 커널 시험을 같은 VM에서 진행합니다.
+
+처음 실행할 때 Debian 13의 서명된 `non-free-firmware` 배포 목록으로
+[AMD](https://packages.debian.org/trixie/firmware-amd-graphics),
+[Intel](https://packages.debian.org/trixie/firmware-iwlwifi),
+[Realtek](https://packages.debian.org/trixie/firmware-realtek) 패키지를 검증합니다.
+WSL 사용자의 `~/ryxunx-lab/firmware`에 파일과 이용 조건을 저장합니다.
+시스템에 패키지를 설치하지 않으며 이후에는 로컬 파일의 SHA-256을 확인합니다.
+이 옵션을 사용한 VM의 initramfs와 패키지 파일은 외부에 공유하지 마세요.
+
+이 PC에서 확인한 NVTK0603의 호환 ID는 `PNP0C50`입니다. Radeon은 디스플레이 클래스,
+USB 컨트롤러는 xHCI와 USB4 클래스, Bluetooth는 무선 컨트롤러 클래스까지 확인합니다.
+VM은 부팅과 두 절전 복귀 시점에 모듈 19개가 적재됐는지, 펌웨어 파일을 모두 읽을 수 있는지
+검사합니다. 펌웨어 수는 하드웨어 리비전별 후보를 포함하며 배포판에 따라 달라집니다.
+물리 장치에 바인딩됐거나 특정 펌웨어가 실제로 선택됐다는 뜻은 아닙니다.
+
 ## 시험 선택
 
 | 명령 | 확인 범위 |
@@ -91,6 +112,17 @@ AVX-512 마스크 위치는 832바이트입니다. Darwin의 고정소수점 변
 TSC 값을 나노초로 바꾼 뒤 다시 틱으로 변환해 오차를 검사합니다. `checks=28 wake=2`는
 CPU별 24회와 잠자기 진입·복귀 두 쌍의 검사를 마친 예입니다.
 
+메모리 초기화를 지원하는 빌드는 Linux가 제공하는 64MiB의 전용 공간과 읽기 전용
+EFI 메모리 표를 이용합니다. XNU의 `pmap_next_page`, `pmap_next_page_hi`,
+`pmap_next_page_large`로 4KiB 페이지 세 개와 2MiB 범위를 할당합니다. 부팅용 GPT의
+두 헤더와 파티션 목록을 이 공간에서 읽고, 절전 전후 512개 페이지의 양 끝과 잔여 페이지
+수를 확인합니다. 이 연속성은 게스트 주소 공간 안에서만 성립합니다.
+
+CPU별 GS를 지원하는 빌드는 XNU의 `cpu_number()`와 Linux의 논리 번호를 비교합니다.
+테스트 모듈은 CPU마다 한 번 의도한 예외에서 복귀하고, 별도의 vCPU가 보낸 NMI를
+Linux에서 처리한 뒤 기존 GS와 페이지 테이블을 복원합니다. `traps=24`는 이 검사의
+예상 횟수입니다. 이 경로는 여러 CPU를 순서대로 방문하며 동시 스케줄링을 검증하지 않습니다.
+
 저장장치 시험은 임시 NVMe를 읽기 전용으로 열고, 요청할 때마다 실행을 Linux에 넘겨
 데이터를 받아옵니다. 한 번의 검사는 디스크 크기, 기본·백업 GPT 헤더와 두 파티션 목록,
 XnuDisk의 8바이트 섹터 판별 읽기 두 개로 구성됩니다. Darwin I/O를 지원하는 빌드는
@@ -104,6 +136,11 @@ VM의 VT 프로그램이 기록한 4KiB 이하의 표본을 일회성 입력 장
 이후 같은 Darwin 안의 전송 및 수신 함수로 Linux의 xnu0에 ARP 요청을 보내 응답을 대조합니다.
 전원까지 포함한 네 드라이버의 오브젝트 빌드와 함수별 실행 검사는 별개입니다. 아직 IOKit의
 드라이버 매칭과 macOS 안에서의 실제 장치 사용을 확인하지 못했습니다.
+
+S3 복귀 뒤에도 세션을 유지해 가상 WPA2 단말과 사설 e1000e 케이블을 검사합니다.
+별도 네트워크 공간의 Linux IP 스택이 생성한 프레임을 Darwin의 `linux64_net_send`와
+`linux64_net_recv`로 전달하고 바이트를 비교합니다. 각 경로에서 방향별로 ping을
+세 번씩 실행합니다. `tx`와 `rx`에는 주소 해석 등 추가 프레임도 포함됩니다.
 
 부팅 직후, 가상 전원 버튼으로 `s2idle`에서 깨어난 뒤, S3에서 복귀한 뒤에
 각각 디스플레이와 USB·터치를 확인합니다. QEMU xHCI 재초기화는 로그에 따로 남습니다.

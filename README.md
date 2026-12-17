@@ -5,7 +5,8 @@ x86_64로 옮기는 실험 프로젝트입니다. Linux가 하드웨어를 관�
 메모리·시간·저장장치·네트워크·화면을 사용하는 구조를 따릅니다.
 기준 소스는 [Tahoe용 공개 XNU 12377.121.6](https://github.com/apple-oss-distributions/xnu/tree/xnu-12377.121.6)입니다.
 
-**현재는 VM 전용입니다.** Linux가 공개 XNU의 초기 플랫폼 코드를 실행하는 단계까지 검증했습니다.
+**현재는 VM 전용입니다.** Linux에서 공개 XNU의 초기 플랫폼, 물리 페이지 할당,
+CPU별 상태와 장치 호출까지 검증했습니다.
 Linux 위에서 설치된 Tahoe 데스크톱의 반복 부팅과 실제 장치 검증은 남아 있습니다.
 이 저장소에는 실기 설치 도구, Apple 시스템 이미지, SDK, KDK, 서명 키가 없습니다.
 
@@ -21,6 +22,7 @@ Windows의 WSL2 Debian 13, WSLg와 KVM을 사용하는 환경에서 아래 명�
 .\Run-VM.cmd setup
 .\Run-VM.cmd probe
 .\Run-VM.cmd check --mirror
+.\Run-VM.cmd linux --drivers --mirror
 ```
 
 시험 창은 QEMU의 GTK 화면에 표시됩니다. 기본 Linux 시험은 임시 디스크와 가상 장치만
@@ -32,11 +34,11 @@ Windows의 WSL2 Debian 13, WSLg와 KVM을 사용하는 환경에서 아래 명�
 
 | 영역 | 실제로 확인한 동작 | 남은 검증 |
 |---|---|---|
-| Linux와 XNU | 별도 페이지 테이블에서 직접 연결한 Darwin 25의 PE 초기화, SecureDT, 초기 콘솔, CPU 정보와 시간 변환, 24개 CPU 진입·복귀 | XNU 스케줄러, BSD, 루트 볼륨, launchd까지 통합 |
+| Linux와 XNU | 별도 페이지 테이블에서 Darwin 25 PE, SecureDT, 콘솔, CPU·시계와 64MiB 부팅 메모리 초기화, 24개 CPU별 GS 전환, 예외·NMI 복귀 | XNU 스케줄러, BSD, 루트 볼륨, launchd까지 통합 |
 | 저장장치 | Darwin에서 Linux에 NVMe 크기·읽기·동기화 요청, 기본·백업 GPT 검사, Intel XnuDisk 오브젝트 빌드 | macOS의 IOStorageFamily 연결 및 APFS 루트 마운트 |
-| AMD 부팅 | 별도 VM에서 AMD 1Ah, 12코어·24스레드와 APIC 주소 32개, 2,432바이트 AVX-512 문맥 처리, 커널 스레드 19개 | Apple 암호 서비스와 확장을 포함한 일치하는 개발용 커널 모음 |
+| AMD 부팅 | 별도 VM에서 AMD 1Ah, 12코어·24스레드와 APIC 주소 32개, AVX-512 문맥 2,432바이트, 공개 공급자 등록과 커널 스레드 20개 | IOKit의 플랫폼 드라이버와 CPU 구동, Apple 확장을 포함한 일치하는 개발용 커널 모음 |
 | 실제 macOS | 별도 Intel 프로필 VM에서 Apple 복구 시스템의 WindowServer, 디스크 유틸리티, Tahoe 설치 앱 실행 | 설치 완료, 데스크톱과 앱, 재부팅, 장시간 안정성 |
-| 네트워크 | Darwin의 xnu0 ARP 송수신, FKI를 통과한 가상 이더넷·WPA2 양방향 통신, 가상 BLE 광고와 GATT 읽기 | AX210, RTL8125, Bluetooth 컨트롤러의 macOS 연동 |
+| 네트워크 | 절전 복귀 후 실제 Darwin 송수신 함수를 통과한 가상 이더넷·WPA2 양방향 통신, 가상 BLE 광고와 GATT 읽기 | macOS IP 스택, AX210, RTL8125, Bluetooth 컨트롤러 연동 |
 | 전원 | 작동 중 충전기 연결·분리, 가상 배터리 75%와 76%의 환산 용량·전류를 Darwin에서 대조, s2idle·S3 복귀 후 동일한 PE 세션과 디스크 재확인 | 실제 배터리와 대기 소비 전력, macOS 전원 서비스 |
 | 그래픽 | Radeon 890M에서 Vulkan 계산·래스터화, Metal 중간 코드의 계산·그리기·복사, 2560×1600 픽셀 대조와 두 화면 출력 | macOS Metal 앱에서 Radeon까지의 전체 경로, Venus의 WSL 공유 메모리 |
 | 화면·입력 | 두 방향의 2560×1600 논리 화면, 144Hz 가상 모드, 1920×1080 두 번째 출력, USB와 가상 터치 입력 | 실제 HDMI, HSX0324 패널, NVTK0603 터치, USB 절전 유지 |
@@ -49,8 +51,10 @@ Windows의 WSL2 Debian 13, WSLg와 KVM을 사용하는 환경에서 아래 명�
 ## 현재 제약
 
 - 암호 모듈이 없는 단독 공개 XNU는 `vm_map_store_crypto_init`에서 정지합니다.
-  원본의 Mbed TLS 기반 공급자는 디스크 없는 별도 개발 빌드에서만 시험합니다.
-  설치 시스템용 KDK와 혼용하지 않습니다.
+  원본의 Mbed TLS 기반 공급자를 넣은 별도 개발 빌드는 이 단계를 지나 IOKit의
+  ACPI 드라이버 선택에 도달했습니다. 설치 시스템용 KDK와 혼용하지 않습니다.
+- `--drivers`는 GPD 대상으로 선택한 모듈과 로컬 Debian 펌웨어의 무결성을
+  검사합니다. 물리 장치를 VM에 넘기거나 실기에 설치하지 않습니다.
 - QEMU의 xHCI는 절전 복귀 중 재초기화됩니다. 키보드와 포인터는 복귀 후 다시 시험합니다.
 - WSL의 D3D12 기반 Vulkan 드라이버는 시험용입니다. 호스트 메모리 공유 경로의 실패와
   별도 전송 경로의 성공을 구분합니다.

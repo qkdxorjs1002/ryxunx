@@ -57,6 +57,15 @@ Windows에서는 현재 PC의 장치 상태와 Debian WSL의 `~/ryxunx-lab/out` 
 `linux.fki_gpt`는 기본·백업 파티션 표를 다시 읽어 검사한 결과입니다.
 `linux.darwin_disk`와 `linux.darwin_devices`는 Darwin 내부의 여섯 함수를 통해
 각각 저장장치 요청과 입력·가상망 요청이 완료됐다는 뜻입니다.
+`linux.darwin_wifi`와 `linux.darwin_lan`은 실제 Darwin 송수신 함수와 Linux IP 스택으로
+가상 단말까지 왕복한 결과입니다. `linux.darwin_ram`은 페이지 할당과 메모리 보존,
+`linux.darwin_gs`와 `linux.nmi_roundtrip`은 CPU별 상태와 NMI 복귀를 확인합니다.
+`linux.gpd_boot`, `linux.gpd_s2idle`, `linux.gpd_s3`는 대상 모듈과 펌웨어 파일 검사입니다.
+개별 장치에 펌웨어가 적재됐는지는 실기에서 해당 장치의 드라이버 기록과 함께 확인해야 합니다.
+
+`xnu.platform_driver_error`는 ACPI용 IOKit 플랫폼 드라이버가 선택되지 않았다는 뜻입니다.
+부팅 중 직렬 포트와 커널 진단 버퍼에 동일한 패닉이 남으면 직렬 기록을 한 번만 셉니다.
+두 경로 중 하나에만 존재하는 패닉은 표시합니다.
 `xnu.crypto_init_error`는 디스크 없는 공개 빌드에서 메모리 맵 초기화 도중
 페이지 오류가 났고 암호 서비스가 등록되지 않았음을 함께 확인한 경우에만 남습니다.
 이 경우 [KDK 확인 절차](mac.ko.md)를 참고하세요. 등록 상태를 읽지 못했거나

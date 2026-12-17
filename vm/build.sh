@@ -89,6 +89,14 @@ if [[ ${RX_M2V:-0} == 1 ]]; then
     cp "$M2V/fixture/panel.metallib" "$stage/"
     extra+=(virtio_pci virtio_console)
 fi
+if [[ ${RX_DRIVERS:-0} == 1 ]]; then
+    : "${RX_FIRMWARE:?Prepare a private firmware cache with tools/firmware.sh}"
+    python3 tools/devices.py "$ROOT" "$KVER" "$RX_FIRMWARE" "$stage"
+    while read -r target; do
+        [[ $target =~ ^[a-z0-9_]+$ ]] || exit 2
+        extra+=("$target")
+    done < "$stage/driver-targets"
+fi
 # Resolve against the guest kernel, never WSL's running kernel.
 for driver in nvme e1000e xhci_pci usbhid hid_generic evdev uinput virtio_gpu bochs mac80211_hwsim \
               algif_hash algif_skcipher cmac ecb ccm aes_generic hci_vhci ac battery button "${extra[@]}"; do

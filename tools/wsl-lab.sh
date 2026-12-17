@@ -33,6 +33,11 @@ export DISPLAY=:0 XDG_RUNTIME_DIR=$lab/runtime XDG_DATA_DIRS=$ROOT/usr/share:/us
 export GDK_BACKEND=x11 GTK_THEME=Adwaita GSETTINGS_BACKEND=memory
 export FONTCONFIG_PATH=$ROOT/etc/fonts FONTCONFIG_FILE=$lab/fonts.conf
 mkdir -p "$OUT" "$XDG_RUNTIME_DIR"
+if [[ ${RX_DRIVERS:-0} == 1 ]]; then
+    [[ $mode =~ ^(linux|portrait|check|gpu-air)$ ]] || exit 2
+    bash tools/firmware.sh
+    export RX_FIRMWARE="$lab/firmware"
+fi
 unset XNU_IMAGE RX_LINKED XNU_SHA256 XNU_DEVELOPMENT
 if [[ ${3:-fixture} == kc ]]; then
     export XNU_IMAGE=$PWD/../local-media/BootKernelExtensions.kc

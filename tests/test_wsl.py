@@ -39,6 +39,7 @@ class WSLLauncherTest(unittest.TestCase):
         for args in [["gpu", "--kc-data"], ["gpu-map", "--tcg"], ["setup", "--kc-data"],
                      ["installer", "--kc-data"], ["development"], ["attach-installer","--tcg"],
                      ["tahoe", "--mirror"], ["gpu","--mirror"],
+                     ["tahoe", "--drivers"], ["development","--drivers"], ["setup","--drivers"],
                      ["development", "--open-xnu", "../4", "a"*64],
                      ["linux", "--open-xnu", "3", "b"*63],
                      ["portrait", "--open-xnu", "3", "a"*64, "--kc-data"],

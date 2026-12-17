@@ -105,6 +105,14 @@ awk '/^RX PASS FKI separate-space / {
 [[ $(grep -c '^RX PASS diagnostics zip=2 mode=0600' "$log") == 2 ]]
 grep -Fqx 'RX PASS guest-s3-resume' "$log"
 grep -Fqx "RX PASS Q35 MADT enabled=$((CORES*THREADS)) ioapics=1" "$log"
+if [[ ${RX_DRIVERS:-0} == 1 ]]; then
+    [[ $(grep -c '^RX PASS GPD modules=' "$log") == $((2+RX_IDLE)) ]]
+    grep -Eq '^RX PASS GPD modules=19 firmware=[1-9][0-9]* phase=boot$' "$log"
+    grep -Eq '^RX PASS GPD modules=19 firmware=[1-9][0-9]* phase=S3$' "$log"
+    if [[ $RX_IDLE == 1 ]]; then
+        grep -Eq '^RX PASS GPD modules=19 firmware=[1-9][0-9]* phase=s2idle$' "$log"
+    fi
+fi
 grep -Fqx 'RX PASS live charger=1' "$log"
 grep -Fqx 'RX PASS live charger=0' "$log"
 if grep -Fqx '#define RX_HAS_BATTERY 1' "$OUT/modules/rx_linked.h"; then
