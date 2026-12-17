@@ -86,6 +86,21 @@ RULES = {
     "kernel.panic": r"\bpanic\(|\bpanic:|\bkernel panic",
     "cpu.unsupported": r"\bUnsupported CPU\b",
     "xnu.efi": r"^OVMF virtual runtime ",
+    "efi.apfs_loaded": r"^RX original verified APFS Preboot, starting boot\.efi 0{16}$",
+    "efi.console": r"^RX original console 0{16}$",
+    "efi.datahub": r"^RX original Q35 Data Hub 0{16}$",
+    "efi.console_error": r"^#\[EB\.B\.MN\|!\] Err\(0xE\) <- EB\.G\.ICM$",
+    "efi.loader_error": r"^RX original stopped [0-9a-f]{16}$",
+    "efi.handoff": r"^#\[EB\|LOG:HANDOFF TO XNU\]",
+    "efi.system_selection": r"^RX original installed selection 0{15}1$",
+    "installer.restore": r"^.*<Notice>: boot-args = .* -restore .*auth-root-dmg=file:///com\.apple\.installer/x86_64SURamDisk\.dmg",
+    "installer.postinstall": r"<Notice>: boot-args = -v serial=3 -bsdmgroot$",
+    "installer.migrated": r'OSInstaller\[\d+\]: ISAP: Done with Phase "Template Migration"',
+    "xnu.normal_os": r"^ACMTRM: .*startingInBaseSystem=NO startingInNormalOS=YES\b",
+    "xnu.dsmos_wait": r"^Waiting for DSMOS\.\.\.$",
+    "xnu.dsmos_registered": r"^DSMOS has arrived$",
+    "xnu.image4_error": r"image4 interface not available @kern_trustcache\.c:\d+",
+    "xnu.amfi_error": r"amfi interface (?:not available|is stale: \d+) @kern_trustcache\.c:\d+",
     "xnu.boot_seed": r"^RX EFI RNG raw seed available$",
     "xnu.open_provider": r"^RX PROVIDER ryxunx-diskless-only selftest=passed$",
     "xnu.platform_driver_error": r'Unable to find driver for this platform: "ACPI"\. @IOPlatformExpert\.cpp:\d+',
@@ -102,6 +117,12 @@ RULES = {
     "xnu.crypto_init_error": r"^RX HALT vm_map_store_crypto_init page_fault provider=absent$",
     "xnu.vm_map_error": r"^RX HALT vm_map_store_crypto_init page_fault provider=(?:unknown|present)$",
     "xnu.install_download_error": r"\bPKDownloadError\b",
+    "installer.root_verified": r"^imageboot_setup_new: successfully authenticated /macOS Install Data/BaseSystem\.dmg$",
+    "installer.storage_verified": r"OSInstaller\[\d+\]: Storage system check exit code is 0\.",
+    "installer.signal_error": r"Language Chooser\[\d+\]: Child process exited (?:[1-9]|[1-9]\d)\b",
+    "installer.constraint_error": (r"MobileSoftwareUpdate\.UpdateBrainService \[\d+\]\) <Notice>: "
+                                  r"xpcproxy exited due to OS_REASON_CODESIGNING \| Launch Constraint Violation"),
+    "installer.update_error": r"OSInstaller\[\d+\]: Operation: Install Mobile Software Update failed",
     "media.hfs_verified": r"^RX PASS HFS\+ installer bytes=\d+ verified_chunks=\d+$",
     "xnu.darwin": r"Darwin Kernel Version \d+\.\d+",
     "xnu.acpi": r"ACPI: [1-9]\d* ACPI AML tables successfully",
@@ -193,8 +214,10 @@ def classify(data):
             serial_panics.append("".join(c if c.isprintable() else " " for c in line[:300]).strip())
         elif line.startswith("XNU | ") and line[6:].strip() in serial_panics:
             continue
-        if (not FAST.search(line) and not line.startswith(("255 clients:", "more blobs than","FAIL vk"))
-                and not re.search(r"PKDownloadError|g_crypto_funcs|corecrypto",line,re.I)):
+        if (not FAST.search(line) and not line.startswith(("255 clients:", "more blobs than","FAIL vk","#[EB"))
+                and not re.search(r"PKDownloadError|g_crypto_funcs|corecrypto|imageboot_setup_new|OSInstaller\["
+                                  r"|UpdateBrainService|(?:image4|amfi) interface|DSMOS|startingInNormalOS"
+                                  r"|boot-args =",line,re.I)):
             continue
         if line.startswith(("RX ", "RX_MAC", "xnu-vt")):
             for key, (pat, maximum) in NUMBERS.items():

@@ -385,6 +385,8 @@ def test_logs(folder):
         for pattern, source in (("*-ovmf-recovery-*.log","standalone-recovery"),
                                 ("public-host-*-fileset.*.log","development-amd"),
                                 ("public-intel-kvm-*-fileset.*.log","development-intel"),
+                                ("*-ovmf-msu-*.log","standalone-install-direct"),
+                                ("*-ovmf-apple-*.log","standalone-install-efi"),
                                 ("*-ovmf-installed-*.log","standalone-installed"),
                                 ("*-ovmf-update-*.log","standalone-update"),
                                 ("*-bios*.log","standalone-bios"),
@@ -465,6 +467,19 @@ def summary(doc):
         if ev["counts"].get("xnu.platform_driver_error"):
             lines.append("  IOKit이 ACPI 플랫폼 드라이버를 찾지 못했습니다.")
             lines.append("  사용한 커널의 종류와 가상 펌웨어의 CPU 표, 플랫폼 드라이버의 연결 여부를 확인하세요.")
+        counts = ev["counts"]
+        if counts.get("xnu.image4_error") or counts.get("xnu.amfi_error"):
+            lines.append("  신뢰 캐시 초기화에 필요한 AppleImage4 또는 AMFI 인터페이스가 없습니다.")
+            lines.append("  같은 빌드로 만든 Intel 커널 모음에 두 드라이버가 있는지 확인하세요.")
+        if counts.get("efi.console_error"):
+            lines.append("  Apple EFI에서 콘솔 모드를 읽지 못했습니다. 펌웨어의 Console Control을 확인하세요.")
+        if counts.get("installer.signal_error"):
+            lines.append("  설치 보조 프로세스가 비정상 종료됐습니다. 진행 창이 남아 있어도 설치 완료로 볼 수 없습니다.")
+        if counts.get("installer.constraint_error"):
+            lines.append("  macOS가 업데이트 서비스의 실행 조건을 거부했습니다. 원본 EFI 시동 경로와 설치 파일을 확인하세요.")
+        if counts.get("xnu.dsmos_wait") and not counts.get("xnu.dsmos_registered"):
+            lines.append("  DSMOS를 기다린 뒤 등록됐다는 기록이 없습니다. 로그가 끝까지 수집됐는지 확인하세요.")
+            lines.append("  정상 시스템에서 화면이 멈췄다면 가상 하드웨어와 펌웨어 구성을 확인하세요.")
         if ev["last_events"]:
             lines.append("  마지막 기록  " + " → ".join(e["event"] for e in ev["last_events"][-5:]))
     lines.extend(["","상세한 장치 상태와 횟수는 report.json에 있습니다.",

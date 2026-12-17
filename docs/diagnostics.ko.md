@@ -59,6 +59,8 @@ Windows에서는 현재 PC의 장치 상태와 Debian WSL의 `~/ryxunx-lab/out` 
 | `linux-vm`, `linux-vm-kernel` | Linux가 제공한 장치, FKI, 초기 XNU 플랫폼, 복귀 후 재초기화 |
 | `development-amd`, `development-intel` | 디스크 없는 공개 XNU의 초기 CPU 구성과 스레드 수, 암호 서비스 등록 여부 |
 | `standalone-recovery`, `standalone-installed` | 별도 Intel 프로필의 Apple 커널과 복구 또는 설치 시스템의 시동 기록 |
+| `standalone-install-efi` | Apple 원본 EFI에서 설치와 복원을 거쳐 XNU로 제어를 넘긴 기록 |
+| `standalone-install-direct` | 초기 설치 경로 비교 실험의 과거 기록. 원본 EFI 시험과 구분합니다. |
 | `mac-desktop-probe`, `mac-metal-probe` | 해당 Mac의 데스크톱과 가속 시험 |
 
 `linux.linked_pe`는 직접 빌드한 커널의 초기 플랫폼 함수를 호출한 결과입니다.
@@ -72,7 +74,18 @@ Windows에서는 현재 PC의 장치 상태와 Debian WSL의 `~/ryxunx-lab/out` 
 `linux.gpd_boot`, `linux.gpd_s2idle`, `linux.gpd_s3`는 대상 모듈과 펌웨어 파일 검사입니다.
 개별 장치에 펌웨어가 적재됐는지는 실기에서 해당 장치의 드라이버 기록과 함께 확인해야 합니다.
 
-`xnu.platform_driver_error`는 ACPI용 IOKit 플랫폼 드라이버가 선택되지 않았다는 뜻입니다.
+`efi.handoff`는 부트 로더가 XNU로 제어를 넘겼다는 기록입니다. `installer.postinstall`은
+설치 후 처리, `xnu.normal_os`는 일반 시스템 시작을 의미합니다. 데스크톱 확인에는
+실제로 로그인하고 `mac/Check-Desktop.command`를 실행한 결과도 필요합니다.
+`installer.signal_error`는 설치를 진행하는 프로세스가 비정상 종료한 경우,
+`installer.constraint_error`는 업데이트 서비스의 실행 조건이 거부된 경우입니다.
+`xnu.dsmos_wait`는 등록을 기다린 시점에만 찍힙니다. 뒤에 `xnu.dsmos_registered`가
+있으면 대기가 해소된 것입니다. 보안 관련 값이나 원본 로그를 전송하지 마세요.
+
+`xnu.q35_madt`는 펌웨어에서 CPU 목록을 읽었다는 뜻입니다. 모든 CPU가
+실행 중이라는 기록은 별도 항목인 `xnu.q35_online`입니다.
+`xnu.image4_error`와 `xnu.amfi_error`는 신뢰 캐시 초기화에 필요한 인터페이스가
+준비되지 않았음을 나타냅니다. `xnu.platform_driver_error`는 ACPI용 IOKit 플랫폼 드라이버가 선택되지 않았다는 뜻입니다.
 부팅 중 직렬 포트와 커널 진단 버퍼에 동일한 패닉이 남으면 직렬 기록을 한 번만 셉니다.
 두 경로 중 하나에만 존재하는 패닉은 표시합니다.
 `xnu.crypto_init_error`는 디스크 없는 공개 빌드에서 메모리 맵 초기화 도중

@@ -245,6 +245,50 @@ class TestReport(unittest.TestCase):
         self.assertNotIn("0x123456",str(event))
         self.assertNotIn(PRIVATE,str(event))
 
+    def test_installation_phases_do_not_imply_a_desktop(self):
+        report = classify("\n".join((
+            "RX original console 0000000000000000",
+            "RX original Q35 Data Hub 0000000000000000",
+            "RX original verified APFS Preboot, starting boot.efi 0000000000000000",
+            "#[EB|LOG:HANDOFF TO XNU] _",
+            "imageboot_setup_new: successfully authenticated /macOS Install Data/BaseSystem.dmg",
+            "Mac OSInstaller[187]: Storage system check exit code is 0.",
+            "Mac Language Chooser[181]: Child process exited 11",
+            "(pid/54/com.apple.MobileSoftwareUpdate.UpdateBrainService [236]) <Notice>: "
+            "xpcproxy exited due to OS_REASON_CODESIGNING | Launch Constraint Violation " + PRIVATE,
+            "Mac OSInstaller[187]: Operation: Install Mobile Software Update failed, " + PRIVATE,
+            "RX original Q35 Data Hub 800000000000000E",
+            "Mac Language Chooser[181]: Child process exited 0")))
+        expected = ("efi.console", "efi.datahub", "efi.apfs_loaded", "efi.handoff",
+                    "installer.root_verified", "installer.storage_verified", "installer.signal_error",
+                    "installer.constraint_error", "installer.update_error")
+        self.assertEqual(report["counts"], dict.fromkeys(expected, 1))
+        self.assertEqual(report["first_issue"], {"event":"installer.signal_error", "line":7})
+        self.assertNotIn(PRIVATE, str(report))
+
+    def test_trust_and_efi_failure_reasons(self):
+        for name, line in (("xnu.image4_error", "image4 interface not available @kern_trustcache.c:584"),
+                           ("xnu.amfi_error", "amfi interface not available @kern_trustcache.c:589"),
+                           ("efi.console_error", "#[EB.B.MN|!] Err(0xE) <- EB.G.ICM"),
+                           ("efi.loader_error", "RX original stopped 8000000000000015")):
+            self.assertEqual(classify(line)["first_issue"]["event"], name)
+        panic = classify("panic(cpu 0 caller 0x1234): image4 interface not available @kern_trustcache.c:584")
+        self.assertEqual(panic["counts"], {"kernel.panic":1, "xnu.image4_error":1})
+
+    def test_normal_boot_and_registration_do_not_prove_gui(self):
+        e = classify("\n".join((
+            "RX original installed selection 0000000000000001",
+            "ACMTRM: _startPolicy: startingInBaseSystem=NO startingInNormalOS=YES extra=" + PRIVATE,
+            "Waiting for DSMOS...",
+            "DSMOS has arrived",
+            "ACMTRM: _startPolicy: startingInBaseSystem=YES startingInNormalOS=NO")))
+        self.assertEqual(e["counts"], {"efi.system_selection":1,"xnu.normal_os":1,
+                                      "xnu.dsmos_wait":1,"xnu.dsmos_registered":1})
+        self.assertIsNone(e["first_issue"])
+        self.assertNotIn(PRIVATE,str(e))
+        after = classify('Mac OSInstaller[93]: ISAP: Done with Phase "Template Migration"')
+        self.assertEqual(after["counts"], {"installer.migrated":1})
+
     def test_device_profile_stays_distinct_from_active_hardware(self):
         event = classify("\n".join(f"RX PASS GPD modules=19 firmware=738 phase={mode}"
                                    for mode in ("boot","s2idle","S3",PRIVATE)))
