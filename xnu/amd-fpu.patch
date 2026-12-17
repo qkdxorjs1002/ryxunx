@@ -1,0 +1,117 @@
+--- a/fpu.c
++++ b/fpu.c
+@@ -71,4 +71,5 @@
+ #include <architecture/i386/pio.h>
+ #include <i386/cpuid.h>
++#include "ryxunx_amd.h"
+ #include <i386/fpu.h>
+ #include <i386/proc_reg.h>
+@@ -160,4 +161,32 @@
+ 
+ SECURITY_READ_ONLY_LATE(uint32_t) fp_avx512_offset = AVX512_OFFSET;
++
++/* The XSAVE memory image is implementation-dependent. Keep the exported
++ * Mach thread ABI unchanged; only the in-kernel save area varies. */
++struct rx_avx512_state {
++	struct x86_avx_thread_state avx;
++	uint64_t masks[8];
++	reg256_t zmm[16];
++	reg512_t hi16[16];
++};
++#define RX_AVX512_OFFSET offsetof(struct rx_avx512_state, masks)
++_Static_assert(RX_AVX512_OFFSET == 832 && AVX512_OFFSET == 1088, "XSAVE opmask");
++_Static_assert(offsetof(struct rx_avx512_state, zmm) == 896, "XSAVE ZMM high");
++_Static_assert(offsetof(struct rx_avx512_state, hi16) == 1408, "XSAVE ZMM16");
++_Static_assert(sizeof(struct rx_avx512_state) == 2432, "XSAVE size");
++
++static uint32_t
++rx_avx512_offset(void)
++{
++	struct rx_xsave_components c = {
++		.ymm = { 0xd, 0, 2, 0 }, .mask = { 0xd, 0, 5, 0 },
++		.zmm = { 0xd, 0, 6, 0 }, .hi16 = { 0xd, 0, 7, 0 },
++	};
++	cpuid(c.ymm);
++	cpuid(c.mask);
++	cpuid(c.zmm);
++	cpuid(c.hi16);
++	return rx_xsave_mask_offset(&c);
++}
+ 
+ static uint32_t
+@@ -171,4 +200,6 @@
+ 	case AVX512:
+ 		switch (fp_avx512_offset) {
++		case RX_AVX512_OFFSET:
++			return sizeof(struct rx_avx512_state);
+ 		case AVX512_OFFSET:
+ 			return sizeof(struct x86_avx512_thread_state);
+@@ -191,4 +222,12 @@
+ {
+ 	switch (fp_avx512_offset) {
++	case RX_AVX512_OFFSET: {
++		struct rx_avx512_state *s = (void *)iavx;
++		return (struct fp_avx512) {
++			.x_Opmask = s->masks,
++			.x_ZMM_Hi256 = s->zmm,
++			.x_Hi16_ZMM = s->hi16,
++		};
++	}
+ 	case AVX512_OFFSET:
+ 		return (struct fp_avx512) {
+@@ -320,22 +359,12 @@
+ 
+ 	const struct fp_avx512 p = fp_avx512_get(sp);
+-	const ymm_t *zmmh = (const ymm_t *) &p.x_ZMM_Hi256;
+-	const zmm_t *zmm  = (const zmm_t *) &p.x_Hi16_ZMM;
+-	const opmask_t *k = (const opmask_t *) &p.x_Opmask;
+-
+-	switch (fp_avx512_offset) {
+-	case AVX512_OFFSET:
+-		kprintf("x_YMM_Hi128: %lu\n",
+-		    offsetof(struct x86_avx512_thread_state, x_YMM_Hi128));
+-		kprintf("x_Opmask:    %lu\n",
+-		    offsetof(struct x86_avx512_thread_state, x_Opmask));
+-		kprintf("x_ZMM_Hi256: %lu\n",
+-		    offsetof(struct x86_avx512_thread_state, x_ZMM_Hi256));
+-		kprintf("x_Hi16_ZMM:  %lu\n",
+-		    offsetof(struct x86_avx512_thread_state, x_Hi16_ZMM));
+-		break;
+-	default:
+-		break;
+-	}
++	const ymm_t *zmmh = (const ymm_t *)p.x_ZMM_Hi256;
++	const zmm_t *zmm = (const zmm_t *)p.x_Hi16_ZMM;
++	const opmask_t *k = (const opmask_t *)p.x_Opmask;
++
++	kprintf("XSAVE offsets ymm=%lu k=%lu zmmh=%lu zmm16=%lu\n",
++	    offsetof(struct x86_avx512_thread_state, x_YMM_Hi128),
++	    (uintptr_t)k - (uintptr_t)sp, (uintptr_t)zmmh - (uintptr_t)sp,
++	    (uintptr_t)zmm - (uintptr_t)sp);
+ 
+ 	kprintf("XCR0:   0x%016llx\n", xgetbv(XCR0));
+@@ -507,4 +536,14 @@
+ 			assert(xs0p->extended_state[eax] & XFEM_SSE);
+ 			assert(xs0p->extended_state[eax] & XFEM_YMM);
++			uint32_t offset = rx_avx512_offset();
++			if (offset == 0) {
++				panic("ryxunx: unsupported XSAVE component layout");
++			}
++			if (fp_avx512_offset != offset) {
++				if (cpu_number() != boot_cpu_id || cpuid_reevaluated) {
++					panic("ryxunx: CPUs disagree on XSAVE layout");
++				}
++				fp_avx512_offset = offset;
++			}
+ 			fpu_capability = AVX512;
+ 			/* XSAVE container size for all features */
+@@ -516,5 +555,8 @@
+ 			}
+ 			/* Verify that now selected state can be accommodated */
+-			assert(xs0p->extended_state[ebx] == fp_state_size(AVX512));
++			if (xs0p->extended_state[ebx] != fp_state_size(AVX512)) {
++				panic("ryxunx: XSAVE length does not match the component layout");
++			}
++			kprintf("XSAVE opmask=%u length=%u\n", fp_avx512_offset, fp_state_size(AVX512));
+ 			/*
+ 			 * AVX set until AVX512 is used.

@@ -47,4 +47,24 @@ rx_amd_topology(unsigned int family, unsigned int highest, unsigned int features
     out->core_slots = slots / smt;
     return 1;
 }
+
+/* CPUID.0Dh standard (non-compacted) XSAVE components, in EAX..EDX
+ * order. Older Intel layouts reserve room for LWP/MPX before the ZMM
+ * state. Zen 5's standard layout starts it immediately after YMM. */
+struct rx_xsave_components {
+    unsigned int ymm[4], mask[4], zmm[4], hi16[4];
+};
+
+static inline unsigned int
+rx_xsave_mask_offset(const struct rx_xsave_components *c)
+{
+    unsigned int offset = c->mask[1];
+    if (c->ymm[0] != 256 || c->ymm[1] != 576 ||
+        (offset != 832 && offset != 1088) || c->mask[0] != 64 ||
+        c->zmm[0] != 512 || c->zmm[1] != offset + 64 ||
+        c->hi16[0] != 1024 || c->hi16[1] != offset + 576 ||
+        ((c->ymm[2] | c->mask[2] | c->zmm[2] | c->hi16[2]) & 1))
+        return 0;
+    return offset;
+}
 #endif
