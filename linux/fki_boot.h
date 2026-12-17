@@ -10,11 +10,12 @@
 #define RX_PLATFORM_DATA 8192
 #define RX_PLATFORM_SIZE (RX_PLATFORM_TEXT + RX_PLATFORM_CONST + RX_PLATFORM_DATA)
 #define RX_BOOT_SLOT 256
-#define RX_BOOT_VERSION 8
+#define RX_BOOT_VERSION 9
 #define RX_VIDEO_PA 0x1c000000
 #define RX_VIDEO_BYTES (2560 * 1600 * 4)
 #ifndef __ASSEMBLY__
 #include "fki_power.h"
+#include "rx_battery.h"
 enum rx_request {
     RX_REQUEST_BEGIN, RX_REQUEST_POWER, RX_REQUEST_GPT, RX_REQUEST_FINISHED,
     RX_REQUEST_PARK, RX_REQUEST_PARKED, RX_REQUEST_WAKE, RX_REQUEST_CHECK_DISK,
@@ -33,6 +34,7 @@ struct rx_boot_record {
     unsigned int request;
     unsigned long long ticks, frequency, disk_size;
     struct fki_power power;
+    struct rx_battery battery;
     unsigned long long last_usable;
     unsigned long long session, wake_count;
     unsigned char sector[512];

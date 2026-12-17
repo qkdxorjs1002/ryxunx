@@ -67,6 +67,7 @@ for diff in xnu/amd-*.patch; do
 done
 patch -f -F 0 -p1 -d "$work/src/osfmk/i386" < xnu/hosted-machine.patch
 cp xnu/ryxunx_io.h xnu/ryxunx_io.c upstream/xnu-patches/include/linux64_abi.h "$work/src/osfmk/i386/"
+cp xnu/ryxunx_power.c linux/rx_battery.h "$work/src/osfmk/i386/"
 patch -f -F 0 -p1 -d "$work/src" < xnu/hosted-io.patch
 {
     printf '\n'
@@ -135,13 +136,13 @@ fi
 test -s "$kernel"
 lipo "$kernel" -verify_arch x86_64
 xcrun nm -j "$kernel" >"$work/symbols"
-for sym in _rx_fki_cpu_init _rx_fki_clock_init _rx_fki_console_write _rx_fki_io_activate; do
+for sym in _rx_fki_cpu_init _rx_fki_clock_init _rx_fki_console_write _rx_fki_io_activate _rx_fki_battery_publish; do
     grep -Fqx "$sym" "$work/symbols" || { echo "Missing XNU entry $sym" >&2; exit 1; }
 done
 while read -r sym; do
     grep -Fqx "$sym" "$work/symbols" || { echo "Missing XNU service $sym" >&2; exit 1; }
 done <"$repo/xnu/hosted-io.exports"
-echo '::notice title=Intel XNU services::Verified CPU, clock, console and six XNULinux driver calls'
+echo '::notice title=Intel XNU services::Verified CPU, clock, console and seven driver calls'
 if [[ $RX_DISKLESS_PROVIDER == 1 ]]; then
     grep -Fqx _rx_provider_ready "$work/symbols"
     echo '::notice title=Open provider::Diskless test image with XNULinux provider and Mbed TLS'

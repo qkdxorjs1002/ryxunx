@@ -1,10 +1,11 @@
 --- a/osfmk/conf/files.x86_64
 +++ b/osfmk/conf/files.x86_64
-@@ -32,6 +32,7 @@
+@@ -32,6 +32,8 @@
  osfmk/x86_64/lz4_decode_x86_64.s	standard
  osfmk/i386/cpu.c		standard
  osfmk/i386/cpuid.c		standard
 +osfmk/i386/ryxunx_io.c		standard
++osfmk/i386/ryxunx_power.c	standard
  osfmk/i386/cpu_threads.c	standard
  osfmk/i386/cpu_topology.c	standard
  osfmk/i386/i386_timer.c		standard

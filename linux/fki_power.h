@@ -6,6 +6,11 @@
 struct fki_power {
     int online, present, percent, charging;
     int voltage_uv;
+    int design_uv;
+    int charge_uah, full_uah;
+    int energy_uwh, full_uwh;
+    int current_ua, power_uw; /* magnitudes, direction below */
+    int direction, remaining_sec, cycles;
     unsigned int resume_count;
 };
 

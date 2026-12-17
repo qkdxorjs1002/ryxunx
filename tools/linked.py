@@ -22,6 +22,7 @@ MACHINE = ("_rx_fki_cpu_init", "_rx_fki_clock_init")
 SERVICES = ("_rx_fki_io_activate", "_linux64_disk_rw", "_linux64_disk_size",
             "_linux64_disk_sync", "_linux64_input_read", "_linux64_net_recv",
             "_linux64_net_send")
+BATTERY = ("_rx_fki_battery_publish", "_ryxunx_power_read")
 ALIAS = VM + 0x1a000000
 
 
@@ -87,7 +88,7 @@ def header(path, expected):
     required = {"_"+n for n in FUNCTIONS+DATA}
     table = {}
     for name, address in symbols(path):
-        if name in required or name == "_rx_fki_console_write" or name in MACHINE + SERVICES:
+        if name in required or name == "_rx_fki_console_write" or name in MACHINE + SERVICES + BATTERY:
             check(name not in table, "ambiguous kernel entry")
             table[name] = address
     check(required <= set(table), "missing platform symbols")
@@ -104,6 +105,11 @@ def header(path, expected):
         check(console and machine and len(set(services)) == len(SERVICES) and
               all(first <= a < end and list(table.values()).count(a) == 1 for a in services),
               "incomplete or invalid XNU I/O entry")
+    battery = [table[n] for n in BATTERY if n in table]
+    if battery:
+        check(services and len(set(battery)) == len(BATTERY) and
+              all(first <= a < end and list(table.values()).count(a) == 1 for a in battery),
+              "incomplete or invalid battery entry")
     page = table["_DTRootNode"] & -PAGE
     check(const.addr <= page and page + PAGE <= const.addr + const.span and const.perm == 1,
           "unexpected late-read-only segment")
@@ -124,6 +130,7 @@ def header(path, expected):
             f"#define RX_HAS_CONSOLE {int(console is not None)}\n" +
             f"#define RX_HAS_MACHINE {int(bool(machine))}\n" +
             f"#define RX_HAS_IO {int(bool(services))}\n" +
+            f"#define RX_HAS_BATTERY {int(bool(battery))}\n" +
             "".join(f"#define RX_XNU_{key} {value:#x}ULL\n"
                     for key, value in sorted(entries.items())))
 
@@ -138,5 +145,6 @@ if __name__ == "__main__":
         data = header(Path(os.environ["XNU_IMAGE"]), os.environ["XNU_SHA256"])
         print("RX measured self-built Darwin 25 development kernel for VM-only platform test")
     else:
-        data = "#define RX_LINKED 0\n#define RX_HAS_CONSOLE 0\n#define RX_HAS_MACHINE 0\n#define RX_HAS_IO 0\n"
+        data = ("#define RX_LINKED 0\n#define RX_HAS_CONSOLE 0\n#define RX_HAS_MACHINE 0\n"
+                "#define RX_HAS_IO 0\n#define RX_HAS_BATTERY 0\n")
     args.output.write_text(data, encoding="ascii")

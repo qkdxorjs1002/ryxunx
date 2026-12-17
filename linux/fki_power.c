@@ -17,6 +17,15 @@ static int prop(struct power_supply *psy, enum power_supply_property p)
 	return power_supply_get_property(psy, p, &v) ? -1 : v.intval;
 }
 
+static int magnitude(struct power_supply *psy, enum power_supply_property key)
+{
+	union power_supply_propval v;
+
+	if (power_supply_get_property(psy, key, &v) || v.intval == INT_MIN)
+		return -1;
+	return abs(v.intval);
+}
+
 static int read_pack(struct power_supply *psy, void *data)
 {
 	struct fki_power *s = data;
@@ -26,14 +35,33 @@ static int read_pack(struct power_supply *psy, void *data)
 	    prop(psy, POWER_SUPPLY_PROP_SCOPE) == POWER_SUPPLY_SCOPE_DEVICE)
 		return 0;
 	s->present = prop(psy, POWER_SUPPLY_PROP_PRESENT);
-	if (!s->present)
+	if (s->present == 0)
 		return 0;
 	capacity = prop(psy, POWER_SUPPLY_PROP_CAPACITY);
 	s->percent = capacity >= 0 && capacity <= 100 ? capacity : -1;
+	/* Some fixed embedded packs expose valid charge but no presence
+	 * property. A missing pack has already been rejected above. */
+	if (s->present < 0 && s->percent >= 0)
+		s->present = 1;
 	status = prop(psy, POWER_SUPPLY_PROP_STATUS);
 	if (status > POWER_SUPPLY_STATUS_UNKNOWN)
 		s->charging = status == POWER_SUPPLY_STATUS_CHARGING;
 	s->voltage_uv = prop(psy, POWER_SUPPLY_PROP_VOLTAGE_NOW);
+	s->design_uv = prop(psy, POWER_SUPPLY_PROP_VOLTAGE_MIN_DESIGN);
+	s->charge_uah = prop(psy, POWER_SUPPLY_PROP_CHARGE_NOW);
+	s->full_uah = prop(psy, POWER_SUPPLY_PROP_CHARGE_FULL);
+	s->energy_uwh = prop(psy, POWER_SUPPLY_PROP_ENERGY_NOW);
+	s->full_uwh = prop(psy, POWER_SUPPLY_PROP_ENERGY_FULL);
+	s->cycles = prop(psy, POWER_SUPPLY_PROP_CYCLE_COUNT);
+	s->current_ua = magnitude(psy, POWER_SUPPLY_PROP_CURRENT_NOW);
+	s->power_uw = magnitude(psy, POWER_SUPPLY_PROP_POWER_NOW);
+	if (status == POWER_SUPPLY_STATUS_CHARGING) {
+		s->direction = 1;
+		s->remaining_sec = prop(psy, POWER_SUPPLY_PROP_TIME_TO_FULL_NOW);
+	} else if (status == POWER_SUPPLY_STATUS_DISCHARGING) {
+		s->direction = -1;
+		s->remaining_sec = prop(psy, POWER_SUPPLY_PROP_TIME_TO_EMPTY_NOW);
+	}
 	return 1;
 }
 
@@ -46,6 +74,9 @@ int fki_power_read(struct fki_power *s)
 	online = power_supply_is_system_supplied();
 	*s = (struct fki_power){ .online = online < 0 ? -1 : !!online,
 		.present = -1, .percent = -1, .charging = -1, .voltage_uv = -1,
+		.design_uv = -1, .charge_uah = -1, .full_uah = -1,
+		.energy_uwh = -1, .full_uwh = -1, .current_ua = -1,
+		.power_uw = -1, .remaining_sec = -1, .cycles = -1,
 		.resume_count = READ_ONCE(resumes) };
 	return power_supply_for_each_psy(s, read_pack) < 0 ? -EIO : 0;
 }

@@ -28,6 +28,8 @@ on:
       - 'xnu/hosted-io.exports'
       - 'xnu/ryxunx_io.c'
       - 'xnu/ryxunx_io.h'
+      - 'xnu/ryxunx_power.c'
+      - 'linux/rx_battery.h'
       - 'xnu/ryxunx_hosted.h'
       - 'xnu/ryxunx_cpu.inc'
       - 'xnu/ryxunx_clock.inc'

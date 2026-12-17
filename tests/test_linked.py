@@ -152,7 +152,16 @@ class DevelopmentBoot(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "XNU I/O entry"):
                 linked.header(self.path,digest(image))
         declared = (Path(__file__).resolve().parents[1]/"xnu/hosted-io.exports").read_text()
-        self.assertEqual(set(linked.SERVICES[1:]),set(declared.splitlines()))
+        self.assertEqual(set(linked.SERVICES[1:]+linked.BATTERY[1:]),set(declared.splitlines()))
+        entries["rx_fki_battery_publish"] = TEXT+P+424
+        image = kernel(**entries)
+        self.path.write_bytes(image)
+        with self.assertRaisesRegex(ValueError,"battery entry"):
+            linked.header(self.path,digest(image))
+        entries["ryxunx_power_read"] = TEXT+P+432
+        image = kernel(**entries)
+        self.path.write_bytes(image)
+        self.assertIn("RX_HAS_BATTERY 1",linked.header(self.path,digest(image)))
 
     def test_wrong_cpu_entry_layout_and_writable_code(self):
         for location,fmt,value in [(4,"I",0x100000c),(12,"I",m.FILESET),
