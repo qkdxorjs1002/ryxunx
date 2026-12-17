@@ -12,6 +12,9 @@
 #include <linux/workqueue.h>
 #include <asm/processor.h>
 #include "fki.h"
+#include "rx_linked.h"
+#include "rx_io.h"
+#include "rx_frame.h"
 
 struct rx_peer {
 	struct delayed_work poll;
@@ -22,6 +25,21 @@ struct rx_peer {
 };
 
 static struct net_device *peer;
+
+static long peer_packet(unsigned int op, void *payload, unsigned int length)
+{
+#if RX_HAS_IO
+	if (op == RX_NET_RECV && !fki_net_pending())
+		return 0;
+	return rx_darwin_frame(op, payload, length);
+#else
+	unsigned long flags = fki_enter(NULL, NULL);
+	long rc = op == RX_NET_SEND ? fki_net_send(payload, length) : fki_net_recv(payload, length);
+
+	fki_leave(flags, NULL);
+	return rc;
+#endif
+}
 
 static void exchange(struct work_struct *work)
 {
@@ -34,7 +52,6 @@ static void exchange(struct work_struct *work)
 	/* FKI's world transitions must run in process context. Each visit
 	 * owns the FPU state and restores interrupt state before returning. */
 	for (i = 0; i < 64 && READ_ONCE(p->running); i++) {
-		unsigned long flags;
 		long rc;
 		bool sent = false;
 
@@ -42,9 +59,7 @@ static void exchange(struct work_struct *work)
 		if (skb) {
 			if (skb->len >= ETH_HLEN && skb->len <= sizeof(p->frame) &&
 			    !skb_copy_bits(skb, 0, p->frame, skb->len)) {
-				flags = fki_enter(NULL, NULL);
-				rc = fki_net_send(p->frame, skb->len);
-				fki_leave(flags, NULL);
+				rc = peer_packet(RX_NET_SEND, p->frame, skb->len);
 				if (rc == skb->len) {
 					dev->stats.tx_packets++;
 					dev->stats.tx_bytes += skb->len;
@@ -55,9 +70,7 @@ static void exchange(struct work_struct *work)
 				dev->stats.tx_dropped++;
 			consume_skb(skb);
 		}
-		flags = fki_enter(NULL, NULL);
-		rc = fki_net_recv(p->frame, sizeof(p->frame));
-		fki_leave(flags, NULL);
+		rc = peer_packet(RX_NET_RECV, p->frame, sizeof(p->frame));
 		if (rc == 0 && !sent)
 			break;
 		if (rc == 0)
@@ -143,7 +156,8 @@ static int __init start_peer(void)
 	strscpy(peer->name, "rxpeer0", IFNAMSIZ);
 	peer->netdev_ops = &peer_ops;
 	peer->max_mtu = ETH_DATA_LEN;
-	eth_hw_addr_random(peer);
+	/* Same locally administered address as XnuEthernet's ARP probe. */
+	eth_hw_addr_set(peer, ((const u8[]){2, 0x58, 0x4e, 0x55, 0, 1}));
 	rc = register_netdev(peer);
 	if (rc)
 		free_netdev(peer);

@@ -205,7 +205,7 @@ int rx_platform_start(struct rx_boot_record *r, struct rx_io *io) {
         return 0;
     }
 #if RX_HAS_IO
-    if (r->request == RX_REQUEST_DEVICES) {
+    if (r->request == RX_REQUEST_DEVICES || r->request == RX_REQUEST_FRAME) {
         if (saved.phase != RX_REQUEST_FINISHED || r->session != saved.session ||
             r->wake_count != saved.wakes) return 65;
         int rc = rx_io_step(r,io);

@@ -80,6 +80,7 @@ done
 printf 01234567 >"$stage/fixture"
 cc -std=gnu11 -O2 -Wall -Wextra -Werror -static vm/service.c -o "$stage/service"
 cc -std=gnu11 -O2 -Wall -Wextra -Werror -static xnu/xsave_test.c -o "$stage/xsave-test"
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -static xnu/development/madt_test.c -o "$stage/madt-test"
 cc -std=gnu11 -O2 -Wall -Wextra -Werror -static host/panel_test.c -o "$stage/panel-test" $(pkg-config --cflags --libs --static libdrm)
 extra=()
 if [[ ${RX_M2V:-0} == 1 ]]; then

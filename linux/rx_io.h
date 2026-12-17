@@ -8,21 +8,29 @@
 #define RX_IO_PAGES 2
 #define RX_IO_BYTES 4096
 #define RX_IO_MAX_CALLS 72
-#define RX_IO_VERSION 1
+#define RX_IO_VERSION 2
 #ifndef __ASSEMBLY__
 enum rx_io_call {
     RX_NET_SEND = 816, RX_NET_RECV = 817, RX_INPUT_READ = 818,
     RX_DISK_RW = 820, RX_DISK_SIZE = 821, RX_DISK_SYNC = 823
 };
 enum rx_io_state { RX_IO_IDLE, RX_IO_WAIT, RX_IO_REPLY, RX_IO_COMPLETE };
+/* The peer and the FKI bounce window must never alias. */
+struct rx_frame {
+    unsigned int op, length;
+    long long result;
+    unsigned char payload[1520];
+};
 struct rx_io {
     unsigned int version, state, op, write;
     unsigned long long sequence, session, offset, length;
     long long result;
     unsigned long long reserved;
     unsigned char data[RX_IO_BYTES];
+    struct rx_frame frame;
 };
-_Static_assert(sizeof(struct rx_io) == 64 + RX_IO_BYTES, "wire layout");
+_Static_assert(sizeof(struct rx_frame) == 1536, "peer frame layout");
+_Static_assert(sizeof(struct rx_io) == 64 + RX_IO_BYTES + sizeof(struct rx_frame), "wire layout");
 _Static_assert(sizeof(struct rx_io) <= RX_IO_PAGES * RX_IO_PAGE, "window bounds");
 
 static inline int rx_pending(const struct rx_io *io, unsigned long long session,

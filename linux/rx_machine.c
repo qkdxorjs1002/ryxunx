@@ -765,6 +765,7 @@ static void battery_poll(struct work_struct *work)
 }
 #if RX_HAS_IO
 #include "rx_devices.h"
+#include "rx_frame_host.h"
 #endif
 #if RX_HAS_CONSOLE
 /* The upstream viewer consumes an immutable XRGB image followed by

@@ -208,6 +208,23 @@ class TestReport(unittest.TestCase):
         self.assertEqual(event["counts"], {"linux.darwin_gs":1})
         self.assertNotIn(PRIVATE,str(event))
 
+    def test_diskless_acpi_and_routed_frames(self):
+        event = classify("\n".join((
+            "RX PASS Darwin network WPA2 tx=11 rx=7 loss=0",
+            "RX PASS Darwin network e1000e tx=8 rx=7 loss=0",
+            "RX PASS Darwin network e1000e tx=8 rx=5 loss=0",
+            "RX PASS Q35 MADT enabled=24 ioapics=1",
+            'panic(cpu 0 caller 0x123456): Unable to find driver for this platform: "ACPI". @IOPlatformExpert.cpp:2365',
+            "RX Q35 MADT cpus=24 ioapics=1",
+            "RX Q35 CPU running=1 expected=24",
+            "RX Q35 CPU running=4 expected=4",
+            "ryxunx: Darwin frame transaction failed (-71) "+PRIVATE)))
+        for name in ("linux.darwin_wifi","linux.darwin_lan","linux.madt","linux.darwin_frame_error",
+                     "kernel.panic","xnu.platform_driver_error","xnu.q35_madt","xnu.q35_online"):
+            self.assertEqual(event["counts"].get(name),1,name)
+        self.assertNotIn("0x123456",str(event))
+        self.assertNotIn(PRIVATE,str(event))
+
     def test_darwin_memory_accounting(self):
         good = "RX PASS Darwin RAM pages=16384 free=15869 large=512 checks=26 wake=2"
         found = classify("\n".join([good, good+" "+PRIVATE, good.replace("15869", "16384"),

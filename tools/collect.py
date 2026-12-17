@@ -462,6 +462,9 @@ def summary(doc):
         if ev["counts"].get("xnu.crypto_init_error"):
             lines.append("  XNU 메모리 맵 초기화가 멈췄고 암호 서비스가 등록되지 않았습니다.")
             lines.append("  Mac에서 KDK와 대상 볼륨의 빌드 일치 여부 및 corecrypto 포함 여부를 확인하세요.")
+        if ev["counts"].get("xnu.platform_driver_error"):
+            lines.append("  IOKit이 ACPI 플랫폼 드라이버를 찾지 못했습니다.")
+            lines.append("  사용한 커널의 종류와 가상 펌웨어의 CPU 표, 플랫폼 드라이버의 연결 여부를 확인하세요.")
         if ev["last_events"]:
             lines.append("  마지막 기록  " + " → ".join(e["event"] for e in ev["last_events"][-5:]))
     lines.extend(["","상세한 장치 상태와 횟수는 report.json에 있습니다.",

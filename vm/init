@@ -23,6 +23,7 @@ echo "RX BOOT $(uname -m) $(uname -r) cpus=$(nproc)"
 grep -m1 'model name' /proc/cpuinfo
 test -d /sys/firmware/efi
 test "$(cat /sys/class/dmi/id/product_name)" = ryxunx-fki-test
+/madt-test /sys/firmware/acpi/tables/APIC "$(nproc)"
 # QEMU's unclaimed ivshmem device supplies only the virtual battery's
 # registers. Enable decoding through the PCI core before loading ACPI AC
 # and battery drivers, which read those registers during probe.
@@ -363,6 +364,10 @@ for i in 1 2; do
         echo mem > /sys/power/state
         resume_check "$((cycles+1))" S3
         echo 'RX PASS guest-s3-resume'
+        echo 'ryxunx   /   Testing virtual Ethernet, Wi-Fi and Bluetooth LE' > /dev/tty1
+        # Keep this PE session alive, including its pre-suspend CPU,
+        # storage and network state, through the routed data test.
+        sh -e /radios.sh
     fi
     rmmod rx_machine_test
     /service > /run/test
@@ -396,8 +401,6 @@ if test -f /bridge-client; then
     wait "$presenter"
     rm /run/frame /run/input
 fi
-echo 'ryxunx   /   Testing virtual Ethernet, Wi-Fi and Bluetooth LE' >/dev/tty1
-sh -e /radios.sh
 echo 'ryxunx   /   FKI reload OK    /    Linux VM test complete' > /dev/tty1
 sleep 4
 # Stop fbcon writers before the virtio queues disappear at shutdown.

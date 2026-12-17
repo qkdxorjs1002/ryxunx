@@ -85,14 +85,13 @@ peer_pid=$!
 timeout 6 sh -c 'until test -f /run/cable-ready && test -f /run/peer-ready; do sleep .1; done'
 peer() { nsenter -t "$peer_pid" -n "$@"; }
 cable() { nsenter -t "$cable_pid" -n "$@"; }
-insmod /fki.ko
+test -d /sys/module/rx_machine_test
+ip addr show dev xnu0 | grep -Fq '192.168.77.1/24'
 insmod /rx_net_test.ko
 /opt/iproute2/ip link set rxpeer0 netns "$peer_pid"
 /opt/iproute2/ip link set eth2 netns "$cable_pid"
 test ! -e /sys/class/net/rxpeer0 && test ! -e /sys/class/net/eth2
-ip addr add 192.168.77.1/24 dev xnu0
 ip addr add 198.51.100.1/24 dev eth1
-ip link set xnu0 up
 ip link set eth1 up
 peer ip link set rxpeer0 up
 peer ip addr add 192.168.77.2/24 dev rxpeer0
@@ -104,21 +103,40 @@ sta ip route add 192.168.77.0/24 via 192.0.2.1
 cable ip route add 192.168.77.0/24 via 198.51.100.1
 timeout 8 sh -c 'until grep -qx 1 /sys/class/net/eth1/carrier; do sleep .1; done'
 for nic in wlan0 eth1 xnu0; do echo 1 >"/proc/sys/net/ipv4/conf/$nic/forwarding"; done
+parameters=/sys/module/rx_machine_test/parameters
+frame_begin() {
+    test -e /io-enabled || return 0
+    old_send=$(cat "$parameters/darwin_tx")
+    old_receive=$(cat "$parameters/darwin_rx")
+}
+frame_end() {
+    test -e /io-enabled || return 0
+    sent=$(cat "$parameters/darwin_tx")
+    received=$(cat "$parameters/darwin_rx")
+    test "$(cat "$parameters/darwin_net_errors")" = 0
+    # Three echo requests and three replies must cross in each direction.
+    test "$((sent-old_send))" -ge 6
+    test "$((received-old_receive))" -ge 6
+    echo "RX PASS Darwin network $1 tx=$((sent-old_send)) rx=$((received-old_receive)) loss=0"
+}
 echo 'RX CHECK FKI to Wi-Fi'
+frame_begin
 peer ping -I rxpeer0 -c 3 -s 1472 -w 12 192.0.2.2 | grep -q ' 0% packet loss'
 sta ping -I wlan1 -c 3 -s 1088 -w 12 192.168.77.2 | grep -q ' 0% packet loss'
 echo 'RX PASS FKI to WPA2 station via xnu0 packets=6 loss=0'
+frame_end WPA2
 echo 'RX CHECK FKI to LAN'
+frame_begin
 peer ping -I rxpeer0 -c 3 -s 1472 -w 12 198.51.100.2 | grep -q ' 0% packet loss'
 cable ping -I eth2 -c 3 -s 1088 -w 12 192.168.77.2 | grep -q ' 0% packet loss'
 echo 'RX PASS FKI to virtual e1000e cable via xnu0 packets=6 loss=0'
+frame_end e1000e
 for dir in rx tx; do
     test "$(cat "/sys/class/net/xnu0/statistics/${dir}_packets")" -ge 12
 done
 for nic in wlan0 eth1 xnu0; do echo 0 >"/proc/sys/net/ipv4/conf/$nic/forwarding"; done
 peer ip link set rxpeer0 down
 rmmod rx_net_test
-rmmod fki
 kill "$peer_pid" "$cable_pid"
 kill "$(cat /run/sta.pid)" "$(cat /run/ap.pid)"
 kill "$station"

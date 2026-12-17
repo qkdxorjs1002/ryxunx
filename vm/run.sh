@@ -100,6 +100,7 @@ grep -Fqx 'RX PASS rejected-corrupt-platform' "$log"
 [[ $(grep -c '^RX PASS FKI disk GPT=primary+backup ' "$log") == $((3+RX_IDLE)) ]]
 [[ $(grep -c '^RX PASS diagnostics zip=2 mode=0600' "$log") == 2 ]]
 grep -Fqx 'RX PASS guest-s3-resume' "$log"
+grep -Fqx "RX PASS Q35 MADT enabled=$((CORES*THREADS)) ioapics=1" "$log"
 grep -Fqx 'RX PASS live charger=1' "$log"
 grep -Fqx 'RX PASS live charger=0' "$log"
 if grep -Fqx '#define RX_HAS_BATTERY 1' "$OUT/modules/rx_linked.h"; then
@@ -153,6 +154,9 @@ if [[ ${RX_LINKED:-0} == 1 ]]; then
         grep -q "^RX PASS Darwin machine .* wake=$((1+RX_IDLE))$" "$log"
     fi
     if grep -Fqx '#define RX_HAS_IO 1' "$OUT/modules/rx_linked.h"; then
+        for medium in WPA2 e1000e; do
+            grep -q "^RX PASS Darwin network $medium tx=[0-9]* rx=[0-9]* loss=0$" "$log"
+        done
         [[ $(grep -c '^RX PASS Darwin I/O disk=size+read+sync ' "$log") == $((3+RX_IDLE)) ]]
         for ((epoch=0; epoch<2+RX_IDLE; ++epoch)); do
             grep -Fqx "RX PASS Darwin I/O tablet+keyboard xnu0-ARP wake=$epoch" "$log"

@@ -92,6 +92,35 @@ static int transaction(unsigned op, enum mode mode)
     }
 }
 
+static void network(unsigned op, unsigned size, long result)
+{
+    memset(&wire,0,sizeof(wire));
+    memset(&r,0,sizeof(r));
+    r.request = RX_REQUEST_FRAME;
+    r.session = 813;
+    wire.frame.op = op;
+    wire.frame.length = size;
+    if (size < 14 || size > 1518 || (op!=RX_NET_SEND && op!=RX_NET_RECV)) {
+        assert(rx_io_step(&r,&wire)!=0 && wire.state==RX_IO_COMPLETE && !rx_io_active);
+        return;
+    }
+    unsigned char data[1518];
+    for (unsigned i=0;i<size;++i) data[i] = (unsigned char)(17*i+3);
+    if (op==RX_NET_SEND) memcpy(wire.frame.payload,data,size);
+    assert(!rx_io_step(&r,&wire) && rx_device_request(&wire,r.session,1));
+    assert(wire.op==op && wire.length==size && wire.frame.result==0);
+    if (op==RX_NET_SEND) assert(!memcmp(wire.data,data,size));
+    else memcpy(wire.data,data,size);
+    wire.result = result;
+    wire.state = RX_IO_REPLY;
+    assert(!rx_io_step(&r,&wire) && wire.state==RX_IO_COMPLETE && !rx_io_active);
+    if (result < 14 || result > (long)size || (op==RX_NET_SEND && result!=size)) {
+        assert(wire.frame.result==0);
+    } else {
+        assert(wire.frame.result==result && !memcmp(wire.frame.payload,data,result));
+    }
+}
+
 int main(int argc,char **argv)
 {
     assert(argc==2);
@@ -107,6 +136,17 @@ int main(int argc,char **argv)
     assert(transaction(RX_REQUEST_DEVICES,EARLY_EOF)==70);
     assert(transaction(RX_REQUEST_DEVICES,BAD_ARP)==75);
     assert(!transaction(RX_REQUEST_DEVICES,VALID));
+    network(RX_NET_SEND,1514,1514);
+    network(RX_NET_SEND,1514,1513);
+    network(RX_NET_RECV,1518,1514);
+    network(RX_NET_RECV,1518,1519);
+    network(RX_NET_RECV,1518,-5);
+    network(RX_NET_RECV,1518,0);
+    network(RX_NET_SEND,13,13);
+    network(RX_NET_RECV,1519,0);
+    network(RX_DISK_SIZE,512,0);
+    network(RX_NET_SEND,14,14);
+    puts("RX PASS Darwin network transmit, receive, MTU, short, empty and invalid frames");
     assert(!close(file));
     puts("RX PASS native device ABI: ARP, input frames, sync, negative replies, repeated attach");
     return 0;

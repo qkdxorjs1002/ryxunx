@@ -232,6 +232,21 @@ static int disk_probe(struct rx_context *active)
 
 #if RX_HAS_IO
 #include "device_test.h"
+
+static int peer_packet(struct rx_frame *packet)
+{
+    if (packet->length < 14 || packet->length > 1518 || packet->result) return 76;
+    if (packet->op == RX_NET_SEND) {
+        __typeof__(&linux64_net_send) send = (__typeof__(&linux64_net_send))RX_XNU_linux64_net_send;
+        packet->result = send(packet->payload,packet->length);
+    } else if (packet->op == RX_NET_RECV) {
+        __typeof__(&linux64_net_recv) recv = (__typeof__(&linux64_net_recv))RX_XNU_linux64_net_recv;
+        packet->result = recv(packet->payload,packet->length);
+    } else {
+        return 77;
+    }
+    return 0;
+}
 #endif
 
 int rx_io_job(struct rx_context *active)
@@ -239,7 +254,10 @@ int rx_io_job(struct rx_context *active)
 #if RX_HAS_IO
     int (*activate)(unsigned int,unsigned int) = (void *)RX_XNU_rx_fki_io_activate;
     if (activate(LINUX64_ABI_VERSION,1)) return 61;
-    int rc = active->phase == RX_REQUEST_DEVICES ? device_probe() : disk_probe(active);
+    int rc;
+    if (active->phase == RX_REQUEST_DEVICES) rc = device_probe();
+    else if (active->phase == RX_REQUEST_FRAME) rc = peer_packet(&active->wire->frame);
+    else rc = disk_probe(active);
     if (activate(LINUX64_ABI_VERSION,0)) return 62;
 #else
     int rc = disk_probe(active);
@@ -251,7 +269,7 @@ int rx_io_step(struct rx_boot_record *r, struct rx_io *io)
 {
     if (!r || !io || !r->session) return 57;
     if (r->request != RX_REQUEST_GPT && r->request != RX_REQUEST_CHECK_DISK &&
-        !(RX_HAS_IO && r->request == RX_REQUEST_DEVICES)) return 57;
+        !(RX_HAS_IO && (r->request == RX_REQUEST_DEVICES || r->request == RX_REQUEST_FRAME))) return 57;
     if (ctx.child) {
         if (io != ctx.wire || r != ctx.record || r->request != ctx.phase ||
             r->session != ctx.session || io->state != RX_IO_REPLY) return 58;
