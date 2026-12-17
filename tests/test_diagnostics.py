@@ -275,6 +275,20 @@ class TestReport(unittest.TestCase):
         panic = classify("panic(cpu 0 caller 0x1234): image4 interface not available @kern_trustcache.c:584")
         self.assertEqual(panic["counts"], {"kernel.panic":1, "xnu.image4_error":1})
 
+    def test_bounded_ble_and_smc_events(self):
+        good="RX PASS Darwin XnuChan BLE GATT reads=6 events=14 fragments=2 disconnects=2"
+        result=classify("\n".join((
+            good,good.replace("14","13"),good+PRIVATE,
+            "RX PASS Darwin XnuChan malformed packet, exclusive open and early disconnect",
+            "Waiting for DSMOS...",
+            "DSMOS: SMC returned incorrect key "+PRIVATE,
+            "ryxunx: ATT exchange failed op=2 rc=-71 "+PRIVATE)))
+        self.assertEqual(result["counts"],{
+            "linux.darwin_ble":1,"linux.darwin_ble_recovery":1,
+            "xnu.dsmos_wait":1,"xnu.dsmos_smc_error":1,"linux.darwin_ble_error":1})
+        self.assertEqual(result["first_issue"]["event"],"xnu.dsmos_smc_error")
+        self.assertNotIn(PRIVATE,str(result))
+
     def test_normal_boot_and_registration_do_not_prove_gui(self):
         e = classify("\n".join((
             "RX original installed selection 0000000000000001",

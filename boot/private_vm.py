@@ -18,11 +18,13 @@ def regular(path, size):
         raise ValueError(f"Unexpected file type, owner, permissions or size for {path.name}")
 
 
-def prepare(path, pristine):
+def prepare(path, pristine, *, create=True):
     """Never truncate an existing file. Reject alternate paths, links and partial setups."""
     if not path.is_absolute() or path.resolve() != path or "," in str(path):
         raise ValueError("Use a private path with no symlinks or commas")
     if not path.exists():
+        if not create:
+            raise ValueError("The VM has no existing disk")
         path.mkdir(mode=0o700)
         with (path/"vmid").open("xb") as f:
             f.write(uuid.uuid4().bytes_le)

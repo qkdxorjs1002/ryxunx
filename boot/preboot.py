@@ -101,12 +101,19 @@ def containers(fd):
 
 
 @contextlib.contextmanager
-def offline(path):
+def offline(path, lease=None):
     check(path.is_absolute() and path.resolve() == path and path.is_file(), "regular disk files only")
     with contextlib.ExitStack() as stack:
         if path.name == "target.raw":
             lock = stack.enter_context((path.parent/"vmid").open("rb"))
-            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            if lease is None:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            else:
+                # The launcher must keep the exclusive VM lock from disk
+                # inspection until QEMU exits, with no re-open race.
+                check(os.path.samestat(os.fstat(lease), os.fstat(lock.fileno())),
+                      "lease belongs to a different VM")
+                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
         disk = stack.enter_context(path.open("rb"))
         fcntl.lockf(disk, fcntl.LOCK_SH | fcntl.LOCK_NB)
         yield disk.fileno()
@@ -118,9 +125,12 @@ def system_info(volume, prefix=""):
     node = volume.get_file_entry_by_path(prefix + "/System/Library/CoreServices/SystemVersion.plist")
     if node is None or not stat.S_ISREG(node.file_mode) or node.size > 65536:
         return None
-    info = plistlib.loads(node.read(node.size))
-    build = info["ProductBuildVersion"]
-    version = info["ProductVersion"]
+    raw = node.read(node.size)
+    check(len(raw) == node.size, "short system version")
+    info = plistlib.loads(raw)
+    check(isinstance(info, dict), "invalid system version record")
+    build = info.get("ProductBuildVersion")
+    version = info.get("ProductVersion")
     check(isinstance(build, str) and re.fullmatch(r"[0-9]{2}[A-Z][0-9a-z]{1,6}", build),
           "unexpected system build")
     check(isinstance(version, str) and re.fullmatch(r"[0-9]+(\.[0-9]+){1,2}", version),

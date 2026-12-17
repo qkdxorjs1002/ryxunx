@@ -81,6 +81,11 @@ VM은 부팅과 두 절전 복귀 시점에 모듈 19개가 적재됐는지, 펌
 | `Run-VM.cmd gpu-air-build` | XNU의 Metal 플러그인과 같은 C 인터페이스를 쓰는 변환 라이브러리와 전용 시험 프로그램 빌드 |
 | `Run-VM.cmd gpu-air` | VM에서 보낸 Metal 중간 코드와 버퍼를 이 PC의 Radeon으로 처리하고 읽기 결과 대조 |
 | `Run-VM.cmd tahoe` | 별도 Intel CPU 프로필의 Tahoe 복구 환경과 개인 설치 디스크 |
+| `Run-VM.cmd tahoe-status` | 꺼진 설치 VM에서 Preboot 단계와 원본 로더를 검사하고 다음 실행 명령 표시 |
+| `Run-VM.cmd tahoe-save` | 꺼진 설치 VM의 가상 디스크·UEFI 변수·ID를 한 세트로 복사하고 대조 |
+| `Run-VM.cmd tahoe-fork --checkpoint 이름` | 검증이 끝난 사본에서 별도의 쓰기 가능한 시험 VM 생성 |
+| `Run-VM.cmd tahoe-msu` | 설치 앱이 저장한 다음 단계 또는 복원용 RAM 디스크로 부팅 |
+| `Run-VM.cmd tahoe-start` | 설치 마지막 단계 또는 설치된 시스템의 원본 Intel 부팅 파일 실행 |
 
 `--tcg`는 Linux 시험에서만 사용할 수 있는 CPU 에뮬레이션 옵션입니다.
 개발 PC의 CPU 특성과 성능을 그대로 검증하는 용도로는 적합하지 않습니다.
@@ -105,6 +110,16 @@ Linux 모듈을 만들 때 Mach-O 실행 파일의 SHA-256과 함수·구역 범
 VM 안에서는 실제로 배치한 전체 메모리 이미지를 다시 대조합니다.
 코드와 쓰기 가능한 메모리를 구분하며, 초기 장치 트리 페이지는 네 필드의 값까지
 대조한 뒤 읽기 전용으로 바꿉니다. `--kc-data`와 함께 쓸 수 없습니다.
+
+별도 Mac에서 [KDK를 사용해 직접 빌드](mac.ko.md)했다면 GitHub 실행 번호가 필요 없습니다.
+WSL의 개인 폴더 `~/ryxunx-lab/local/<소문자 SHA-256>/kernel.development`에 파일을
+보관합니다. 디렉터리 권한은 0700, 파일 권한은 0600을 사용합니다. 링크와 타인의 파일,
+다른 소스 버전이나 아키텍처, 디스크 없는 검사용 커널은 거부됩니다.
+
+```powershell
+$digest = Read-Host 'Mac에서 확인한 kernel.development SHA-256'
+.\Run-VM.cmd check --local-xnu $digest --drivers --mirror
+```
 
 호스팅용 CPU 초기화가 들어간 빌드는 각 CPU에서 Darwin의 AMD 정보와 Linux의
 CPUID 결과를 비교합니다. 이 PC에서 관측한 활성 스레드는 24개, APIC 주소 공간은 32개,
@@ -134,13 +149,19 @@ Darwin I/O 빌드에서는 부팅과 절전 복귀마다 VM의 USB 포인터 이
 도착했다는 응답을 받고 그다음 키를 보냅니다.
 VM의 VT 프로그램이 기록한 4KiB 이하의 표본을 일회성 입력 장치에 전달합니다.
 이후 같은 Darwin 안의 전송 및 수신 함수로 Linux의 xnu0에 ARP 요청을 보내 응답을 대조합니다.
-전원까지 포함한 네 드라이버의 오브젝트 빌드와 함수별 실행 검사는 별개입니다. 아직 IOKit의
+전원과 채널까지 포함한 다섯 드라이버의 오브젝트 빌드와 함수별 실행 검사는 별개입니다. 아직 IOKit의
 드라이버 매칭과 macOS 안에서의 실제 장치 사용을 확인하지 못했습니다.
 
 S3 복귀 뒤에도 세션을 유지해 가상 WPA2 단말과 사설 e1000e 케이블을 검사합니다.
 별도 네트워크 공간의 Linux IP 스택이 생성한 프레임을 Darwin의 `linux64_net_send`와
 `linux64_net_recv`로 전달하고 바이트를 비교합니다. 각 경로에서 방향별로 ping을
 세 번씩 실행합니다. `tx`와 `rx`에는 주소 해석 등 추가 프레임도 포함됩니다.
+
+XnuChan 호출을 갖춘 커널은 FKI 채널 1을 사용합니다. Linux가 가상의 BLE 컨트롤러
+두 개와 L2CAP 연결을 관리하고 XNU 초기 플랫폼의 ATT 클라이언트가 배터리 서비스를
+찾아 값을 읽습니다. 첫 응답을 두 조각으로 나누고 핸들을 바꿔 재접속한 뒤에도
+매회 세 번씩 읽어야 합니다. 길이 오류·중복 열기·조기 종료 후 재연결도 검사합니다.
+이 시험에는 실제 무선 장치나 사용자 주변 기기가 참여하지 않습니다.
 
 부팅 직후, 가상 전원 버튼으로 `s2idle`에서 깨어난 뒤, S3에서 복귀한 뒤에
 각각 디스플레이와 USB·터치를 확인합니다. QEMU xHCI 재초기화는 로그에 따로 남습니다.
@@ -250,6 +271,35 @@ cd "/Volumes/RYXUNX_TAHOE/Install macOS Tahoe.app/Contents" &&
 **설치를 이미 시작한 디스크는 다시 초기화하지 마세요.** 설치 단계가 바뀌면
 다음 부팅에 필요한 커널 모음과 볼륨을 먼저 확인합니다. `tahoe`는 복구 환경을 열기 때문에
 데스크톱을 확인하려고 이 명령을 반복 실행해서는 안 됩니다.
+
+### 설치를 이어가거나 다른 설정으로 시험하기
+
+VM이 꺼진 뒤 승인된 가상 디스크를 확인합니다. 설치 앱이 아직 대상에 부팅 자료를
+준비하지 않았거나 디스크가 실행 중이면 검사를 중단합니다. 아래 예시는 현재 상태를
+보존한 후 새 시험본을 만듭니다. 희소 파일도 사용 중인 데이터만큼 여유 공간이 필요합니다.
+
+```powershell
+.\Run-VM.cmd tahoe-status
+.\Run-VM.cmd tahoe-save
+$copy = Read-Host 'Private checkpoint 뒤에 표시된 이름'
+.\Run-VM.cmd tahoe-fork --checkpoint $copy
+$trial = Read-Host 'New trial 뒤에 표시된 이름'
+.\Run-VM.cmd tahoe-status --trial $trial
+```
+
+표시된 다음 명령 하나만 실행합니다. `--trial`을 생략하면 최초의 개인 VM을 사용합니다.
+사용 중인 시험본을 다시 보존하거나 분기할 때는 `tahoe-save`와 `tahoe-fork` 양쪽에
+`--trial $trial`을 붙입니다. 저장한 체크포인트는 쓰기 가능한 디스크로 연결하지 않습니다.
+
+| 확인한 상태 | 이번에 사용할 명령 |
+|---|---|
+| 설치 앱이 만든 BaseSystem 또는 복원 단계 | `Run-VM.cmd tahoe-msu --trial $trial` |
+| 마지막 템플릿 이관 또는 일반 시스템 | `Run-VM.cmd tahoe-start --trial $trial` |
+
+각 단계가 종료될 때마다 `tahoe-status`로 다시 확인합니다. 로더는 Preboot의
+UUID와 플래그, 커널 모음, 원본 EFI 파일을 확인합니다. 시스템 루트 해시와 서명 파일의
+존재만 검사하며 실제 인증은 Apple 부팅 코드에 맡깁니다. 개인 VM에서 26.7.4의
+일반 시스템 선택까지 확인했지만 DSMOS 대기 이후 로그인 화면은 확인되지 않았습니다.
 
 ## 잠시 멈추거나 문제를 기록할 때
 

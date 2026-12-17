@@ -80,12 +80,16 @@ static void tree(boot_args *ba, u32 rd, u32 length, const struct acpi_table *cfg
     else entropy(seed);
     dt=(u8 *)(uintptr_t)ba->deviceTreeP;
     limit=dt+PAGE;
-    node("device-tree",2,2);
+    node("device-tree",3,2);
     /* The platform is ACPI-backed (see acpi()); retain the machine
      * identity in model separately from its IOKit matching class. */
     const char platform[]="ACPI";
     const char model[]="ryxunx,QEMU";
+    /* The VM uses Q35/ICH9. Give IOKit consumers a NUL-terminated
+     * board identity, distinct from both model and matching class. */
+    const char board[]="QEMU-Q35";
     prop("model",model,sizeof(model));
+    prop("board-id",board,sizeof(board));
     prop("compatible",platform,sizeof(platform));
     node("chosen",1,1);
     prop("random-seed",seed,sizeof(seed));

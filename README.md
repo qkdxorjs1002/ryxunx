@@ -27,7 +27,7 @@ Windows의 WSL2 Debian 13, WSLg와 KVM을 사용하는 환경에서 아래 명�
 
 시험 창은 QEMU의 GTK 화면에 표시됩니다. 기본 Linux 시험은 임시 디스크와 가상 장치만
 사용합니다. 공개 XNU를 연결하려면 직접 만든 커널을 준비하고
-[`--open-xnu` 절차](docs/windows.ko.md)를 따릅니다. `Collect.cmd`는 결과를 로컬에서
+[`--local-xnu` 또는 `--open-xnu` 절차](docs/windows.ko.md)를 따릅니다. `Collect.cmd`는 결과를 로컬에서
 분류해 공유 전 검토할 수 있는 ZIP을 만듭니다.
 설치 후 Intel Tahoe의 로그인 세션에서는 `mac/Check-Desktop.command`로 AppKit과
 Metal의 기본 동작을 확인할 수 있습니다. 별도 개발 도구가 필요하지 않습니다.
@@ -39,14 +39,14 @@ Metal의 기본 동작을 확인할 수 있습니다. 별도 개발 도구가 �
 | Linux와 XNU | 별도 페이지 테이블에서 Darwin 25 PE, SecureDT, 콘솔, CPU·시계와 64MiB 부팅 메모리 초기화, 24개 CPU별 GS 전환, 예외·NMI 복귀 | XNU 스케줄러, BSD, 루트 볼륨, launchd까지 통합 |
 | 저장장치 | Darwin에서 Linux에 NVMe 크기·읽기·동기화 요청, 기본·백업 GPT 검사, Intel XnuDisk 오브젝트 빌드 | macOS의 IOStorageFamily 연결 및 APFS 루트 마운트 |
 | AMD 부팅 | 별도 VM에서 AMD 1Ah, 12코어·24스레드와 APIC 주소 32개, AVX-512 문맥 2,432바이트, 공개 공급자 등록과 커널 스레드 20개 | IOKit의 플랫폼 드라이버와 CPU 구동, Apple 확장을 포함한 일치하는 개발용 커널 모음 |
-| 실제 macOS | 별도 Intel 프로필 VM에서 Apple 복구 시스템의 WindowServer, 디스크 유틸리티, Tahoe 설치 앱 실행 | 설치 완료, 데스크톱과 앱, 재부팅, 장시간 안정성 |
-| 네트워크 | 절전 복귀 후 실제 Darwin 송수신 함수를 통과한 가상 이더넷·WPA2 양방향 통신, 가상 BLE 광고와 GATT 읽기 | macOS IP 스택, AX210, RTL8125, Bluetooth 컨트롤러 연동 |
+| 실제 macOS | 독립 Intel VM에서 복구 시스템의 WindowServer, 디스크 유틸리티, 설치와 복원, 템플릿 이관 후 설치된 26.7.4의 일반 부팅 진입 | DSMOS 대기 해소, 로그인·데스크톱·앱, 반복 재부팅과 장시간 안정성 |
+| 네트워크 | 절전 복귀 후 실제 Darwin 송수신 함수를 통과한 가상 이더넷·WPA2 양방향 통신, FKI 채널 1을 통한 두 가상 BLE 컨트롤러의 GATT 읽기와 오류 복구 | macOS IP 스택, AX210, RTL8125, Bluetooth 서비스 연동 |
 | 전원 | 작동 중 충전기 연결·분리, 가상 배터리 75%와 76%의 환산 용량·전류를 Darwin에서 대조, s2idle·S3 복귀 후 동일한 PE 세션과 디스크 재확인 | 실제 배터리와 대기 소비 전력, macOS 전원 서비스 |
 | 그래픽 | Radeon 890M에서 Vulkan 계산·래스터화, Metal 중간 코드의 계산·그리기·복사, 2560×1600 픽셀 대조와 두 화면 출력 | macOS Metal 앱에서 Radeon까지의 전체 경로, Venus의 WSL 공유 메모리 |
 | 화면·입력 | 두 방향의 2560×1600 논리 화면, 144Hz 가상 모드, 1920×1080 두 번째 출력, USB와 가상 터치 입력 | 실제 HDMI, HSX0324 패널, NVTK0603 터치, USB 절전 유지 |
 
 부팅을 구분해야 합니다. `check`의 Linux 테스트, `development`의 디스크 없는 개발 커널,
-`tahoe`의 독립적인 Apple 복구 환경은 서로 다른 시험입니다. GitHub Actions의 Intel Mac에서
+`tahoe`의 복구 환경과 `tahoe-start`의 설치 시스템은 서로 다른 시험입니다. GitHub Actions의 Intel Mac에서
 실행한 Finder·Dock·AppKit·Metal 검사도 러너 자체에 대한 결과입니다.
 복구 화면이나 커널 배너 한 번만으로 실기 단계로 넘어가지 않습니다.
 
@@ -54,7 +54,14 @@ Metal의 기본 동작을 확인할 수 있습니다. 별도 개발 도구가 �
 
 - 암호 모듈이 없는 단독 공개 XNU는 `vm_map_store_crypto_init`에서 정지합니다.
   원본의 Mbed TLS 기반 공급자를 넣은 별도 개발 빌드는 이 단계를 지나 IOKit의
-  ACPI 드라이버 선택에 도달했습니다. 설치 시스템용 KDK와 혼용하지 않습니다.
+  ACPI 드라이버 선택 및 MADT 탐색에 도달했습니다. 이후 AppleImage4가 필요한
+  신뢰 캐시 초기화에서 멈춥니다. 설치 시스템용 KDK와 혼용하지 않습니다.
+- 원본은 [공개 XNU를 직접 빌드](https://github.com/AFK-surf/xnulinux/blob/4c58c382bd8b6af9bd6dafa00ad39a93c5640ff0/README.md#building-and-running)합니다.
+  해당 ARM 소스에서는 Intel용 SMC 구현을 찾지 못했습니다. 별도 Intel VM에서
+  `Waiting for DSMOS...`와 SMC 응답 거부가 관찰됐습니다. 이 단계와 커널의
+  corecrypto 등록은 별개입니다.
+- M4 Pro에서 KDK 26.5 25F71과 26.5 SDK로 빌드한 Intel 공개 커널도
+  Linux VM에서 시험했습니다. Apple의 인증된 개발용 커널 모음은 아직 생성하지 못했습니다.
 - `--drivers`는 GPD 대상으로 선택한 모듈과 로컬 Debian 펌웨어의 무결성을
   검사합니다. 물리 장치를 VM에 넘기거나 실기에 설치하지 않습니다.
 - QEMU의 xHCI는 절전 복귀 중 재초기화됩니다. 키보드와 포인터는 복귀 후 다시 시험합니다.

@@ -80,7 +80,13 @@ Windows에서는 현재 PC의 장치 상태와 Debian WSL의 `~/ryxunx-lab/out` 
 `installer.signal_error`는 설치를 진행하는 프로세스가 비정상 종료한 경우,
 `installer.constraint_error`는 업데이트 서비스의 실행 조건이 거부된 경우입니다.
 `xnu.dsmos_wait`는 등록을 기다린 시점에만 찍힙니다. 뒤에 `xnu.dsmos_registered`가
-있으면 대기가 해소된 것입니다. 보안 관련 값이나 원본 로그를 전송하지 마세요.
+있으면 대기가 해소된 것입니다. `xnu.dsmos_smc_error`는 SMC 응답을 거부한 기록입니다.
+`standalone-installed`의 `xnu.normal_os`는 일반 시스템을 선택했다는 의미입니다.
+로그인과 데스크톱 실행은 각각 따로 확인합니다. 보안 관련 값이나 원본 로그를 전송하지 마세요.
+
+`linux.darwin_ble`는 두 가상 컨트롤러와 XnuChan을 거쳐 배터리 값을 여섯 번 읽은 결과,
+`linux.darwin_ble_recovery`는 길이 오류와 조기 종료 처리 결과입니다.
+`linux.darwin_ble_error`가 있으면 ATT 요청의 커널 전달 경로부터 확인합니다.
 
 `xnu.q35_madt`는 펌웨어에서 CPU 목록을 읽었다는 뜻입니다. 모든 CPU가
 실행 중이라는 기록은 별도 항목인 `xnu.q35_online`입니다.

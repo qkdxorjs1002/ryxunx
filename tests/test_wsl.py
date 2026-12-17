@@ -39,6 +39,22 @@ class WSLLauncherTest(unittest.TestCase):
         for args in [["gpu", "--kc-data"], ["gpu-map", "--tcg"], ["setup", "--kc-data"],
                      ["installer", "--kc-data"], ["development"], ["attach-installer","--tcg"],
                      ["tahoe", "--mirror"], ["gpu","--mirror"],
+                     ["tahoe-save", "--tcg"], ["tahoe-save", "--cpu-percent", "25"],
+                     ["tahoe-status","--drivers"], ["tahoe-status","--kc-data"],
+                     ["tahoe-status","--trial","trial.abcd/efg"],
+                     ["tahoe-msu", "--tcg"], ["tahoe-msu", "--kc-data"],
+                     ["tahoe-start","--tcg"], ["tahoe-start", "--trial", "trial.aaaaaaa/"],
+                     ["tahoe-fork"], ["tahoe-fork", "--checkpoint", "../a"],
+                     ["tahoe-fork", "--checkpoint", "checkpoint.abcdefgh", "--tcg"],
+                     ["tahoe-save", "--trial", "trial.abc1234/"],
+                     ["linux", "--checkpoint", "checkpoint.abc12345"],
+                     ["linux", "--trial", "trial.abc12345"],
+                     ["linux", "--local-xnu", "a"*63],
+                     ["linux", "--local-xnu", "/" + "a"*63],
+                     ["linux", "--local-xnu", "a"*64, "--open-xnu", "1", "a"*64],
+                     ["development", "--local-xnu", "a"*64, "--tcg"],
+                     ["tahoe-start", "--local-xnu", "a"*64],
+                     ["check", "--local-xnu", "a"*64, "--kc-data"],
                      ["tahoe", "--drivers"], ["development","--drivers"], ["setup","--drivers"],
                      ["development", "--open-xnu", "../4", "a"*64],
                      ["linux", "--open-xnu", "3", "b"*63],
@@ -50,6 +66,22 @@ class WSLLauncherTest(unittest.TestCase):
                 run_wsl.main()
             call.assert_not_called()
             self.assertNotIn("Run from Windows", output.getvalue())
+
+    def test_routes_and_privileges(self):
+        digest="f"*64
+        for args,expected in (
+                (["tahoe-status","--trial","trial.abc12345"],
+                 ["/usr/bin/env","RX_TRIAL=trial.abc12345","/bin/bash","tools/wsl-lab.sh","tahoe-status","kvm","fixture"]),
+                (["check","--local-xnu",digest,"--drivers","--mirror"],
+                 ["/usr/bin/env","RX_MIRROR=1","RX_DRIVERS=1","/bin/bash","tools/wsl-lab.sh","check","kvm","local",digest])):
+            with self.subTest(mode=args[0]),patch.object(sys,"argv",["run_wsl"]+args), \
+                    patch.object(run_wsl.os,"name","nt"), \
+                    patch.object(run_wsl,"probe",side_effect=["1000","1000","992","kvm:x:992:"]) as probe, \
+                    patch.object(run_wsl.subprocess,"run") as runner:
+                runner.return_value.returncode=0
+                self.assertEqual(run_wsl.main(),0)
+                self.assertEqual(runner.call_args.args[0],run_wsl.WSL+["--exec"]+expected)
+                self.assertEqual(probe.call_count,2 if args[0]=="tahoe-status" else 4)
 
 
 if __name__ == "__main__":

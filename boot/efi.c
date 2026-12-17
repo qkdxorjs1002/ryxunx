@@ -253,6 +253,9 @@ EFI_STATUS efi_main(EFI_HANDLE handle, EFI_SYSTEM_TABLE *st) {
         disk=open_asset(dir,L"ramdisk",384u<<20,&rdsize);
     } else {
         check(mode,"Boot volume");
+        EFI_FILE_INFO *vinfo=LibFileInfo(volume);
+        if (!vinfo || vinfo->FileSize!=36) stop("Invalid volume ID length");
+        FreePool(vinfo);
         read_asset(volume,uuid,36);
         for (unsigned i=0; i<36; ++i) {
             int sep=i==8 || i==13 || i==18 || i==23;

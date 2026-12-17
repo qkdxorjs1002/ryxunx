@@ -477,7 +477,9 @@ def summary(doc):
             lines.append("  설치 보조 프로세스가 비정상 종료됐습니다. 진행 창이 남아 있어도 설치 완료로 볼 수 없습니다.")
         if counts.get("installer.constraint_error"):
             lines.append("  macOS가 업데이트 서비스의 실행 조건을 거부했습니다. 원본 EFI 시동 경로와 설치 파일을 확인하세요.")
-        if counts.get("xnu.dsmos_wait") and not counts.get("xnu.dsmos_registered"):
+        if counts.get("xnu.dsmos_smc_error"):
+            lines.append("  DSMOS가 SMC 응답을 거부했습니다. 가상화 환경의 SMC 지원 여부를 확인하세요.")
+        elif counts.get("xnu.dsmos_wait") and not counts.get("xnu.dsmos_registered"):
             lines.append("  DSMOS를 기다린 뒤 등록됐다는 기록이 없습니다. 로그가 끝까지 수집됐는지 확인하세요.")
             lines.append("  정상 시스템에서 화면이 멈췄다면 가상 하드웨어와 펌웨어 구성을 확인하세요.")
         if ev["last_events"]:

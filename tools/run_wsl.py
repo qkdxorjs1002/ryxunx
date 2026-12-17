@@ -52,15 +52,27 @@ def main():
     cli.add_argument("mode",nargs="?",choices=("linux","portrait","check","probe","setup","media","media-check",
                                               "installer","installer-check","attach-installer","development",
                                               "gpu-build","gpu","gpu-map","gpu-air","gpu-air-build",
-                                              "tahoe"),default="linux")
+                                              "tahoe","tahoe-save","tahoe-fork","tahoe-status",
+                                              "tahoe-msu","tahoe-start"),default="linux")
+    cli.add_argument("--checkpoint", help="name printed by tahoe-save")
+    cli.add_argument("--trial", help="branch name printed by tahoe-fork")
     cli.add_argument("--cpu-percent",type=int,default=0,help="Shared VM quota, 100 = one logical CPU. Default 0 skips the quota.")
     cli.add_argument("--kc-data",action="store_true",help="also read the local Intel KC as non-executable data")
     cli.add_argument("--mirror",action="store_true",help="verify a second KMS output at 1920x1080")
     cli.add_argument("--drivers",action="store_true",help="test GPD Linux modules and privately cached Debian firmware in the VM")
     cli.add_argument("--open-xnu",nargs=2,metavar=("RUN_ID","SHA256"),
                      help="bind a locally decrypted open XNU test build to this VM")
+    cli.add_argument("--local-xnu", metavar="SHA256", help="test a local development kernel built on your Mac")
     cli.add_argument("--tcg",action="store_true",help="use QEMU CPU emulation instead of KVM")
     args=cli.parse_args()
+    if args.mode=="tahoe-fork":
+        if not args.checkpoint or not re.fullmatch(r"checkpoint\.[a-z0-9_]{8}", args.checkpoint):
+            cli.error("tahoe-fork needs --checkpoint checkpoint.<name>")
+    elif args.checkpoint is not None:
+        cli.error("--checkpoint is for tahoe-fork")
+    if args.trial is not None and (args.mode not in ("tahoe-msu","tahoe-start","tahoe-save","tahoe-fork","tahoe-status")
+                                   or not re.fullmatch(r"trial\.[a-z0-9_]{8}", args.trial)):
+        cli.error("--trial requires a private trial name and a Tahoe disk or startup mode")
     if args.mirror and args.mode not in ("linux","portrait","check","gpu-air"):
         cli.error("a second scanout requires a Linux/FKI VM test")
     if args.drivers and args.mode not in ("linux","portrait","check","gpu-air"):
@@ -69,16 +81,22 @@ def main():
             args.kc_data or args.tcg or not re.fullmatch("[1-9][0-9]{0,19}",args.open_xnu[0])
             or not re.fullmatch("[a-f0-9]{64}",args.open_xnu[1])):
         cli.error("--open-xnu needs a run number and SHA-256 in a KVM Linux or development test")
-    if args.mode=="development" and not args.open_xnu:
-        cli.error("development needs --open-xnu RUN_ID SHA256")
+    if args.local_xnu is not None and (args.open_xnu or args.tcg or args.kc_data or
+            args.mode not in ("linux","portrait","check","development","gpu-air") or
+            not re.fullmatch("[a-f0-9]{64}",args.local_xnu)):
+        cli.error("--local-xnu needs a single local SHA-256 in a KVM Linux or development test")
+    if args.mode=="development" and not (args.open_xnu or args.local_xnu):
+        cli.error("development needs an open or local XNU build")
     if args.mode in ("installer","installer-check","attach-installer","media","media-check") and (args.kc_data or args.tcg):
         cli.error("media preparation takes no VM options")
     if args.mode.startswith("gpu") and (args.tcg or args.kc_data):
         cli.error("GPU tests use KVM and do not accept a kernel collection")
     if args.mode=="setup" and (args.tcg or args.kc_data):
         cli.error("setup takes no VM options")
-    if args.mode=="tahoe" and (args.tcg or args.kc_data):
-        cli.error("tahoe uses the private Intel recovery image under KVM")
+    if args.mode in ("tahoe","tahoe-msu","tahoe-start") and (args.tcg or args.kc_data):
+        cli.error("Tahoe uses the private Intel images under KVM")
+    if args.mode in ("tahoe-save","tahoe-fork","tahoe-status") and (args.tcg or args.kc_data or args.cpu_percent):
+        cli.error("offline disk operations take no VM options")
     if os.name!="nt":
         cli.error("Run from Windows. Native Linux uses bash tools/check.sh --vm.")
     try:
@@ -88,7 +106,8 @@ def main():
         command=WSL+["--exec"]
         if args.mode=="setup":
             return subprocess.run(command+["/bin/bash","tools/wsl-setup.sh"],cwd=ROOT).returncode
-        is_vm=args.mode not in ("gpu-build","gpu-air-build","media","media-check","installer","installer-check","attach-installer")
+        is_vm=args.mode not in ("gpu-build","gpu-air-build","media","media-check","installer",
+                                "installer-check","attach-installer","tahoe-save","tahoe-fork","tahoe-status")
         if is_vm and not args.tcg:
             kvm = probe("/usr/bin/stat","-c","%g","/dev/kvm")
             drop = identity(uid,gid,kvm,probe("/usr/bin/getent","group","kvm"))
@@ -103,14 +122,20 @@ def main():
             drop=["/usr/bin/setpriv","--reuid="+uid,"--regid="+gid,"--clear-groups",
                   "--no-new-privs","--reset-env"]
             command=limited(drop,args.cpu_percent)
-        if args.mirror or args.drivers:
+        if args.mirror or args.drivers or args.trial or args.checkpoint:
             command+=["/usr/bin/env"]
+            if args.trial:
+                command+=["RX_TRIAL="+args.trial]
+            if args.checkpoint:
+                command+=["RX_CHECKPOINT="+args.checkpoint]
             if args.mirror:
                 command+=["RX_MIRROR=1"]
             if args.drivers:
                 command+=["RX_DRIVERS=1"]
-        command+=["/bin/bash","tools/wsl-lab.sh",args.mode,"tcg" if args.tcg else "kvm",
-                  "open" if args.open_xnu else "kc" if args.kc_data else "fixture"]
+        source="local" if args.local_xnu else "open" if args.open_xnu else "kc" if args.kc_data else "fixture"
+        command+=["/bin/bash","tools/wsl-lab.sh",args.mode,"tcg" if args.tcg else "kvm",source]
+        if args.local_xnu:
+            command.append(args.local_xnu)
         if args.open_xnu:
             command+=args.open_xnu
         return subprocess.run(command,cwd=ROOT).returncode

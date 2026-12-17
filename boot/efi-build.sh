@@ -27,3 +27,11 @@ ld -nostdlib -znocombreloc -T "$lib/elf_x86_64_efi.lds" -shared -Bsymbolic \
 test -z "$(nm -u "$out/loader.so")"
 objcopy -j .text -j .sdata -j .data -j .rodata -j .dynamic -j .dynsym -j .rel -j .rela -j .reloc \
     --target=efi-app-x86_64 "$out/loader.so" "$out/BOOTX64.EFI"
+if [[ ${RX_ENTRY:-fileset} == fileset ]]; then
+    cc "${flags[@]}" -c boot/dispatch.c -o "$out/dispatch.o"
+    ld -nostdlib -znocombreloc -T "$lib/elf_x86_64_efi.lds" -shared -Bsymbolic \
+        "$lib/crt0-efi-x86_64.o" "$out/dispatch.o" -L"$lib" -lefi -lgnuefi -o "$out/dispatch.so"
+    test -z "$(nm -u "$out/dispatch.so")"
+    objcopy -j .text -j .sdata -j .data -j .rodata -j .dynamic -j .dynsym -j .rel -j .rela -j .reloc \
+        --target=efi-app-x86_64 "$out/dispatch.so" "$out/DISPATCH.EFI"
+fi

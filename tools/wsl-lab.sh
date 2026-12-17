@@ -42,14 +42,43 @@ unset XNU_IMAGE RX_LINKED XNU_SHA256 XNU_DEVELOPMENT
 if [[ ${3:-fixture} == kc ]]; then
     export XNU_IMAGE=$PWD/../local-media/BootKernelExtensions.kc
     [[ -f $XNU_IMAGE && ! -L $XNU_IMAGE ]] || { echo "Missing private KC" >&2; exit 1; }
-elif [[ ${3:-fixture} == open ]]; then
+elif [[ ${3:-fixture} == open || ${3:-fixture} == local ]]; then
     [[ $ACCEL == kvm && $mode =~ ^(linux|portrait|check|development|gpu-air)$ ]]
-    [[ ${4:-} =~ ^[1-9][0-9]{0,19}$ && ${5:-} =~ ^[a-f0-9]{64}$ ]]
-    export XNU_IMAGE=$lab/transfer/$4/kernel.compile-check XNU_SHA256=$5
+    if [[ $3 == local ]]; then
+        [[ ${4:-} =~ ^[a-f0-9]{64}$ && $# == 4 ]]
+        export XNU_IMAGE=$lab/local/$4/kernel.development XNU_SHA256=$4
+    else
+        [[ ${4:-} =~ ^[1-9][0-9]{0,19}$ && ${5:-} =~ ^[a-f0-9]{64}$ ]]
+        export XNU_IMAGE=$lab/transfer/$4/kernel.compile-check XNU_SHA256=$5
+    fi
     [[ -f $XNU_IMAGE && ! -L $XNU_IMAGE && $(realpath "$XNU_IMAGE") == "$XNU_IMAGE" ]]
+    if [[ $3 == local ]]; then
+        python3 - "$XNU_IMAGE" "$XNU_SHA256" <<'PY'
+from pathlib import Path
+import os, stat, sys
+from tools.unseal import validate
+from mac.kdk import development_kernel
+path = Path(sys.argv[1])
+st = path.lstat()
+if st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o600 or st.st_nlink != 1:
+    sys.exit("Expected a private, single-owner local kernel")
+development_kernel(path)
+validate(path.read_bytes(), sys.argv[2])
+print("RX VERIFIED local Intel development kernel, SHA-256 matched")
+PY
+    fi
     export RX_LINKED=1
 fi
 case $mode in
+    tahoe-status)
+        exec python3 -m boot.status "$OUT/tahoe-vm" "$ROOT/usr/share/OVMF/OVMF_VARS_4M.fd" ../local-media
+        ;;
+    tahoe-save|tahoe-fork)
+        opts=()
+        if [[ $mode == tahoe-fork ]]; then opts+=(--fork "${RX_CHECKPOINT:?Missing checkpoint}"); fi
+        if [[ -n ${RX_TRIAL:-} ]]; then opts+=(--trial "$RX_TRIAL"); fi
+        exec python3 boot/checkpoint.py "$OUT/tahoe-vm" "$ROOT/usr/share/OVMF/OVMF_VARS_4M.fd" "${opts[@]}"
+        ;;
     attach-installer) exec python3 boot/attach.py ;;
     development)
         : "${XNU_IMAGE:?Missing local kernel}" "${XNU_SHA256:?Missing digest}"
@@ -77,10 +106,12 @@ case $mode in
         fi
         ;;
     check) exec bash tools/check.sh --vm ;;
-    tahoe)
+    tahoe|tahoe-msu|tahoe-start)
         [[ $ACCEL == kvm && -w /dev/kvm ]] || exit 1
         bash boot/build.sh
         export SYSTEM=recovery INSTALL_VM=1 CPU_PROFILE=intel-kvm VCPUS=4 PANEL=gpd60
+        if [[ $mode == tahoe-msu ]]; then export SYSTEM=apple; fi
+        if [[ $mode == tahoe-start ]]; then export SYSTEM=installed; fi
         exec bash boot/run.sh
         ;;
     gpu-build|gpu|gpu-map) exec bash tools/wsl-gpu.sh "$mode" ;;

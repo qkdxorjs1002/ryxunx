@@ -13,18 +13,33 @@ input=()
 desktop=${INSTALL_VM:-0}
 export INSTALL_VM=$desktop
 if [[ $desktop == 1 ]]; then
-    [[ ${SYSTEM:-} == recovery && ${FIRMWARE:-ovmf} == ovmf && ${BLANK_TARGET:-0} == 0 ]] ||
-        { echo "Installer requires the private recovery environment" >&2; exit 2; }
+    [[ ${SYSTEM:-} =~ ^(recovery|installed|apple)$ && ${FIRMWARE:-ovmf} == ovmf && ${BLANK_TARGET:-0} == 0 ]] ||
+        { echo "Installer requires the private OVMF environment" >&2; exit 2; }
     private=$(realpath "$OUT")/tahoe-vm
+    if [[ -n ${RX_TRIAL:-} ]]; then
+        [[ $RX_TRIAL =~ ^trial\.[0-9a-z_]{8}$ ]] || exit 2
+        private=$private/$RX_TRIAL/tahoe-vm
+        [[ -f $private/complete && ! -L $private/complete &&
+           $(<"$private/complete") == "ryxunx checkpoint v1" ]] ||
+            { echo 'Trial is incomplete' >&2; exit 2; }
+    fi
+    if [[ $SYSTEM != recovery && ! -d $private ]]; then
+        echo 'The installer has not prepared a target' >&2
+        exit 1
+    fi
     vmid=$(python3 boot/private_vm.py "$private" "$ROOT/usr/share/OVMF/OVMF_VARS_4M.fd")
     exec 9<"$private/vmid"
     flock -n 9 || { echo 'Another session owns this disk' >&2; exit 1; }
     echo 'Private 128 GiB VM target, outbound user network, no host disk or port forwarding.'
-    echo 'Read and accept the Apple agreement yourself before continuing in the guest.'
+    if [[ $SYSTEM == recovery ]]; then
+        echo 'Review the Apple agreement before proceeding in the guest.'
+    fi
 fi
 case ${SYSTEM:=update} in
     update)
         test -r "$rd" || { echo 'No Intel update RAM disk' >&2; exit 1; } ;;
+    installed|apple)
+        [[ $desktop == 1 ]] || { echo 'MSU requires the private installer disk' >&2; exit 2; } ;;
     recovery)
         test "${FIRMWARE:-ovmf}" = ovmf || { echo 'Recovery requires OVMF' >&2; exit 2; }
         test -f "$MEDIA/BaseSystem.raw" && test -f "$MEDIA/BaseSystem.uuid" ||
@@ -39,24 +54,31 @@ case ${SYSTEM:=update} in
             write=cache=writeback
         fi
         storage=(-drive "if=none,id=base,file=$disk,format=raw,$write")
-        input=(-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
-               -device usb-tablet,bus=xhci.0)
-        if [[ ${VM_CPU_TABLE:-1} == 1 ]]; then
-            input+=(-acpitable "file=$OUT/boot/cpu.aml")
-        fi
-        if [[ $desktop == 1 ]]; then
-            input+=(-netdev user,id=lan,ipv6=off -device virtio-net-pci,netdev=lan,romfile=)
-        elif [[ ${VIRTUAL_LAN:-0} == 1 ]]; then
-            input+=(-netdev user,id=lan,restrict=on -device virtio-net-pci,netdev=lan,romfile=)
-        fi
         case ${STORAGE:=nvme} in
             nvme) storage+=(-device nvme,drive=base,serial=ryxunx-vm,bootindex=2) ;;
             ahci) storage+=(-device ide-hd,drive=base,bus=ide.0,bootindex=2) ;;
             *) echo "STORAGE must be nvme or ahci" >&2; exit 2 ;;
         esac ;;
-    *) echo "SYSTEM must be update or recovery" >&2; exit 2 ;;
+    *) echo "SYSTEM must be update, recovery, apple or installed" >&2; exit 2 ;;
 esac
+if [[ $SYSTEM != update ]]; then
+    input=(-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+           -device usb-tablet,bus=xhci.0)
+    if [[ ${VM_CPU_TABLE:-1} == 1 ]]; then
+        input+=(-acpitable "file=$OUT/boot/cpu.aml")
+    fi
+    if [[ $desktop == 1 ]]; then
+        input+=(-netdev user,id=lan,ipv6=off -device virtio-net-pci,netdev=lan,romfile=)
+    elif [[ ${VIRTUAL_LAN:-0} == 1 ]]; then
+        input+=(-netdev user,id=lan,restrict=on -device virtio-net-pci,netdev=lan,romfile=)
+    fi
+fi
 "$OUT/inspect-xnu" "$kc"
+if [[ ${RX_QEMU_SMC:-0} == 1 ]]; then
+    [[ $SYSTEM == installed && $desktop == 1 && -n ${RX_TRIAL:-} ]] || exit 2
+    # Exercise only QEMU's standard ISA and ACPI device in a private trial.
+    input+=(-device isa-applesmc)
+fi
 temp=$(mktemp -d "$OUT/boot/vm.XXXXXX")
 trap 'rm -rf -- "$temp"' EXIT
 if [[ $desktop == 1 ]]; then
@@ -78,7 +100,7 @@ case ${VCPUS:=1} in
     1|2|4|6|8|12|24) ;;
     *) echo "Unsupported CPU count" >&2; exit 2 ;;
 esac
-[[ $SYSTEM == recovery || $VCPUS == 1 ]] || { echo "The update test is single CPU" >&2; exit 2; }
+[[ $SYSTEM != update || $VCPUS == 1 ]] || { echo "The update test is single CPU" >&2; exit 2; }
 case ${CPU_PROFILE:=host} in
     host) cpu=host; accel=kvm ;;
     intel) cpu=Skylake-Client; accel=tcg ;;
@@ -93,11 +115,21 @@ case ${FIRMWARE:=ovmf} in
         truncate -s 512M "$esp"
         mkfs.fat -F32 "$esp"
         mmd -i "$esp" ::/EFI ::/EFI/BOOT
-        mcopy -i "$esp" "$OUT/boot/BOOTX64.EFI" ::/EFI/BOOT/
-        mcopy -i "$esp" "$kc" ::kernel
+        if [[ $SYSTEM == apple || $SYSTEM == installed ]]; then
+            selector=msu
+            opts=()
+            if [[ $SYSTEM == installed ]]; then selector=system; opts+=(--installed); fi
+            python3 boot/installer.py "$private/target.raw" "$MEDIA" --lease-fd 9 \
+                --firmware "$temp" "${opts[@]}" >"$temp/$selector"
+            mcopy -i "$esp" "$OUT/boot/DISPATCH.EFI" ::/EFI/BOOT/BOOTX64.EFI
+            mcopy -i "$esp" "$temp/apfs.efi" "$temp/reference" "$temp/$selector" ::/
+        else
+            mcopy -i "$esp" "$OUT/boot/BOOTX64.EFI" ::/EFI/BOOT/
+            mcopy -i "$esp" "$kc" ::kernel
+        fi
         if [[ $SYSTEM == update ]]; then
             mcopy -i "$esp" "$rd" ::ramdisk
-        else
+        elif [[ $SYSTEM == recovery ]]; then
             mcopy -i "$esp" "$MEDIA/BaseSystem.uuid" ::volume
         fi
         # Keep the VM identity and variables only for a persistent install.
@@ -141,7 +173,15 @@ timeout -k 5 "${SECONDS_LIMIT:-30}" qemu-system-x86_64 -nodefaults -no-user-conf
     -serial stdio -monitor none -qmp "unix:$temp/monitor,server=on,wait=off" \
     2>&1 | python3 boot/observe.py "$temp" "$kc" | tee "$log" || rc=$?
 echo "QEMU exit $rc"
+if grep -aqE 'macOS Update Ass.*Child process exited [1-9]|Child process exited 11|OS_REASON_CODESIGNING .*Launch Constraint Violation|RX original stopped|Operation: Install Mobile Software Update failed' "$log"; then
+    echo "Installer or EFI failed. Keep the original disk and inspect the private log." >&2
+    exit 1
+fi
 if grep -aqiE 'panic\(|panic:|kernel panic' "$log"; then echo 'XNU panic' >&2; exit 1; fi
+if grep -aq 'Waiting for DSMOS' "$log" && ! grep -aq 'DSMOS has arrived' "$log"; then
+    echo 'No DSMOS registration recorded. Desktop boot unverified.' >&2
+    exit 3
+fi
 grep -aq 'Darwin Kernel Version' "$log" || { echo 'No Darwin boot banner' >&2; exit 1; }
 if grep -aq 'hello, launchd' "$log"; then
     echo 'Apple launchd started in the standalone kernel VM.'
