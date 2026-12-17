@@ -16,7 +16,7 @@ version=$(xcrun --sdk macosx --show-sdk-version)
 kernel=$sdk/System/Library/Frameworks/Kernel.framework/Headers
 test -r "$kernel/IOKit/IOService.h" || { echo 'Missing Kernel.framework headers' >&2; exit 1; }
 work=$(mktemp -d "$OUT/iokit.XXXXXX")
-mkdir -p "$work/include/IOKit" "$work/families/IOKit" "$work/objects" "$work/ethernet/net"
+mkdir -p "$work/include/IOKit" "$work/families/IOKit" "$work/objects" "$work/ethernet/"{net,sys}
 fetch_family() (
     name=$1
     revision=$2
@@ -32,6 +32,7 @@ fetch_family IOHIDFamily e31e90a24c27ad6cbe981650d12a1a4124065b03 "$work/hid"
 # Apple family sources. The private Ethernet slots require XNU's full KPI.
 ln -s "$(cd "$work/hid/IOHIDFamily" && pwd)" "$work/families/IOKit/hid"
 cp "$XNU_SRC/bsd/net/kpi_interface.h" "$work/ethernet/net/"
+cp "$XNU_SRC/bsd/sys/kpi_mbuf.h" "$work/ethernet/sys/"
 ln -s "$sdk/usr/include/TargetConditionals.h" "$work/include/TargetConditionals.h"
 resource=$(xcrun --sdk macosx clang -print-resource-dir)
 flags=(-arch x86_64 -isysroot "$sdk" -mmacosx-version-min=26.0

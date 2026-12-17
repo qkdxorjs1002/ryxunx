@@ -75,6 +75,18 @@ Apple의 Intel 공개 XNU 안내에 따라 링크할 수 없는 AppleIntelTGLGra
 해당 커널 캐시를 만들도록 요구합니다. 별도 Mac의 결과를 다른 PC의 부팅용 파일로 단정하거나
 기존 설치본에 덮어쓰지 마세요.
 
+## Intel IOKit 드라이버 검사
+
+Xcode 26에서 `bash mac/drivers.sh`를 실행합니다. 원본 XnuDisk와 XnuInput, XnuEthernet을
+각각 x86_64 오브젝트로 컴파일합니다. SDK에서 빠진 HID 헤더는
+[IOHIDFamily](https://github.com/apple-oss-distributions/IOHIDFamily/tree/e31e90a24c27ad6cbe981650d12a1a4124065b03)에서,
+이더넷은 [IONetworkingFamily](https://github.com/apple-oss-distributions/IONetworkingFamily/tree/bb910e2b458939f6b1f53c0fa6907f258b431ea4)와
+동일한 XNU 태그의 네트워크 인터페이스 및 버퍼 헤더에서 가져옵니다.
+
+스크립트는 각 오브젝트의 시작·종료 함수와 필요한 `linux64_*` 호출을 대조합니다.
+이 결과만으로 커널 모음에 연결되거나 장치가 인식됐다고 판단할 수 없습니다.
+Mac에 드라이버를 설치하거나 적재하지 않습니다.
+
 ## Mac 자체의 UI와 그래픽 확인
 
 ```sh
