@@ -8,6 +8,10 @@
 int main(void)
 {
     struct rx_topology t;
+    assert(rx_long_mode_sysenter(0x756e6547, 0x49656e69, 0x6c65746e, 1u << 11));
+    assert(!rx_long_mode_sysenter(0x756e6547, 0x49656e69, 0x6c65746e, 0));
+    assert(!rx_long_mode_sysenter(0x68747541, 0x69746e65, 0x444d4163, 1u << 11));
+    assert(!rx_long_mode_sysenter(0, 0, 0, ~0u));
     const unsigned int top = 1u << 22;
     assert(rx_amd_topology(26, 0x8000001e, top, 23, 256, &t));
     assert(t.cores == 12 && t.threads == 24);
@@ -24,6 +28,8 @@ int main(void)
     memcpy(vendor,&ebx,4); memcpy(vendor+4,&edx,4); memcpy(vendor+8,&ecx,4);
     if (strcmp(vendor,"AuthenticAMD")) { puts("AMD hardware not present"); return 0; }
     __cpuid(1,eax,ebx,ecx,edx);
+    assert(!rx_long_mode_sysenter(0x68747541,0x69746e65,0x444d4163,edx));
+    printf("RX CPU AMD legacy SEP=%u long-mode SYSENTER=0\n", (edx >> 11) & 1);
     unsigned int family = (eax>>8)&15;
     if (family == 15) family += (eax>>20)&255;
     unsigned int highest = __get_cpuid_max(0x80000000, NULL);

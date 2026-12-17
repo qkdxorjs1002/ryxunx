@@ -2,6 +2,17 @@
 #ifndef RYXUNX_AMD_H
 #define RYXUNX_AMD_H
 
+/* CPUID(1).EDX.SEP describes the legacy instructions on AMD. They are
+ * not available in AMD long mode. Only Intel advertises a 64-bit
+ * SYSENTER target. SYSCALL/SYSRET is configured separately on both. */
+static inline int
+rx_long_mode_sysenter(unsigned int vendor_b, unsigned int vendor_d,
+                      unsigned int vendor_c, unsigned int features_d)
+{
+    return vendor_b == 0x756e6547U && vendor_d == 0x49656e69U &&
+        vendor_c == 0x6c65746eU && (features_d & (1U << 11));
+}
+
 /* AMD family 1Ah. Read the actual topology instead of assigning an Intel
  * model number. The low byte of Fn8000_0008 ECX counts threads minus one,
  * Fn8000_001E EBX[15:8] is the SMT width minus one. */

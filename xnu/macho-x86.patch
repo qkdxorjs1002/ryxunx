@@ -33,7 +33,7 @@
 +/* A standalone Intel DEVELOPMENT kernel puts its 32-bit reset path in
 + * __HIB,__text (osfmk/x86_64/start.s). This mixed segment is not an
 + * executable mapping in the host. Recognize only a file-backed section
-+ * with the matching entry symbol, for read-only inspection. This exception
++ * with a matching entry symbol for inspection or the diskless diagnostic. This exception
 + * must never apply to the MH_FILESET passed to the UEFI test loader. */
 +static int raw_hib_metadata(struct xnu_image *img, const struct seg64 *seg)
 +{

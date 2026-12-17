@@ -1,0 +1,35 @@
+--- a/mp_desc.c
++++ b/mp_desc.c
+@@ -71,6 +71,8 @@
+ #include <san/kasan.h>
+ 
+ #include <i386/bit_routines.h>
++#include <i386/cpuid.h>
++#include "ryxunx_amd.h"
+ #include <i386/mp_desc.h>
+ #include <i386/misc_protos.h>
+ #include <i386/mp.h>
+@@ -509,11 +511,20 @@
+ {
+ #pragma unused(cdp)
+ 
+-	wrmsr64(MSR_IA32_SYSENTER_CS, SYSENTER_CS);
+-	wrmsr64(MSR_IA32_SYSENTER_EIP, DBLMAP((uintptr_t) hi64_sysenter));
+-	wrmsr64(MSR_IA32_SYSENTER_ESP, current_cpu_datap()->cpu_desc_index.cdi_sstku);
++	/* vstart reaches this before the global CPUID cache is populated.
++	 * Check the local processor on initial entry and wake. AMD's SEP
++	 * feature does not provide SYSENTER in long mode (AMD64 APM v3).
++	 */
++	uint32_t vendor[4], features[4];
++	do_cpuid(0, vendor);
++	do_cpuid(1, features);
++	if (rx_long_mode_sysenter(vendor[1], vendor[3], vendor[2], features[3])) {
++		wrmsr64(MSR_IA32_SYSENTER_CS, SYSENTER_CS);
++		wrmsr64(MSR_IA32_SYSENTER_EIP, DBLMAP((uintptr_t) hi64_sysenter));
++		wrmsr64(MSR_IA32_SYSENTER_ESP, current_cpu_datap()->cpu_desc_index.cdi_sstku);
++	}
+ 	/* Enable syscall/sysret */
+ 	wrmsr64(MSR_IA32_EFER, rdmsr64(MSR_IA32_EFER) | MSR_IA32_EFER_SCE);
+ 
+ 	/*
+ 	 * MSRs for 64-bit syscall/sysret
