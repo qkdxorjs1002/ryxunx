@@ -43,7 +43,7 @@ def start(lab, command):
                                       "nr=1,name=org.ryxunx.m2v"]
                     client = subprocess.Popen(args, pass_fds=(fd,))
                 else:
-                    client = subprocess.Popen([lab/"client", lab/"fixture/words.metallib",
+                    client = subprocess.Popen([lab/"client", lab/"fixture/panel.metallib",
                                                "host", "host"], stdin=peer)
                 peer.close()
                 try:

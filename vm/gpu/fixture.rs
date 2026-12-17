@@ -6,15 +6,18 @@ use std::{env, fs, io};
 
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args_os().collect();
-    assert_eq!(args.len(), 3);
-    let module = fs::read(&args[1])?;
-    let function = MtlbFunction {
-        name: "ryx_words",
-        type_code: 2,
-        bitcode: wrap(&module),
-        constants: vec![],
-        public: vec![],
-        tags: vec![],
-    };
-    fs::write(&args[2], metallib(&[function]))
+    assert_eq!(args.len(), 5);
+    let mut functions = Vec::new();
+    for (i, name) in ["ryx_vertex", "ryx_fragment", "ryx_words"].into_iter().enumerate() {
+        let module = fs::read(&args[i+1])?;
+        functions.push(MtlbFunction {
+            name,
+            type_code: i as u8,
+            bitcode: wrap(&module),
+            constants: vec![],
+            public: vec![],
+            tags: vec![],
+        });
+    }
+    fs::write(&args[4], metallib(&functions))
 }

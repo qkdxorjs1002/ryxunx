@@ -117,14 +117,22 @@ Q35의 DSDT 리비전 1은 32비트 연산을 사용하므로 시험 VM에서만
 ```powershell
 .\Run-VM.cmd gpu-build
 .\Run-VM.cmd gpu-air-build
-.\Run-VM.cmd gpu-air --open-xnu $build $digest
+.\Run-VM.cmd gpu-air --open-xnu $build $digest --mirror
 ```
 
 첫 두 명령은 사용자 홈의 전용 폴더에 Mesa, virglrenderer, Rust, metal2vulkan을 준비합니다.
 이전 공개 커널이 없으면 마지막 명령에서 `--open-xnu`와 그 뒤 두 값을 생략할 수 있습니다.
 VM 안의 시험 프로그램이 연산을 요청하고 로컬 프로세스가 실제 GPU를 사용합니다.
 두 프로세스는 전용 가상 직렬 포트와 연결된 소켓 쌍만 사용하며 수신용 TCP 포트를 열지 않습니다.
-시험용 AIR와 실행 중에 생성한 버퍼의 계산 결과를 세 차례 대조합니다.
+직접 작성한 AIR로 세 차례에 걸쳐 각각 1,048,576개의 계산 결과를 대조합니다.
+그리기 시험은 전체 화면, 일부 잘린 사각형, 3×5픽셀의 작은 영역을 차례로 그립니다.
+GPU 전용 텍스처를 공유 버퍼에 복사하고 매번 2560×1600 BGRA8 픽셀을 전부 비교합니다.
+한 픽셀만 바꾼 대조군에서 오류가 정확히 한 개 나오는지도 검사합니다.
+두 번째 화면은 VM에 그대로 표시하고, 가상 패널과 미러의 경계와 색을 다시 확인합니다.
+오래된 시험용 셰이더 파일만 있으면 `gpu-air-build`를 다시 실행합니다.
+
+사용하는 WSL D3D12 기반 Vulkan 드라이버는 비준수 경고를 출력합니다.
+Metal과의 부동소수점 반올림 및 색 변환 차이도 남아 있습니다.
 Intel macOS의 Metal 프레임워크에서 이 GPU까지 연결되는 시험은 별도입니다.
 
 ## Tahoe 설치 자료

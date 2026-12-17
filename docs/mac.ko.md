@@ -83,7 +83,9 @@ bash mac/graphics.sh --compile
 ```
 
 첫 명령은 실제 로그인 세션에서 AppKit 창과 Finder·Dock을 확인하고 Metal 연산의
-4,194,304개 값을 비교합니다. 두 번째 명령은 Intel 그래픽 플러그인을 컴파일합니다.
+4,194,304개 값을 비교합니다. 추가로 Metal의 그리기와 복사 명령으로 2560×1600
+BGRA8 화면 세 장의 모든 픽셀을 대조합니다. 원격 시험과 같은 영역과 기대값을 사용합니다.
+두 번째 명령은 Intel 그래픽 플러그인을 컴파일합니다.
 전체 번들 빌드는 Rust의 x86_64-apple-darwin 타깃과 Python 빌드 도구가 필요합니다.
 [러너 구성](../.github/workflows/tahoe.yml)과 `mac/ci-requirements.txt`를 참고해
 `bash mac/graphics.sh`를 실행합니다. 이 시험은 ryxunx 안에서 Radeon 가속이 동작한다는

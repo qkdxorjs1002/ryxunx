@@ -283,11 +283,21 @@ if test -f /bridge-client; then
     timeout 10 sh -c 'until test -c /dev/vport0p1; do sleep .1; done'
     test "$(cat /sys/class/virtio-ports/vport0p1/name)" = org.ryxunx.m2v
     echo 'ryxunx   /   Metal AIR to Vulkan   /   waiting for Radeon results' >/dev/tty1
-    timeout 65 /bridge-client /words.metallib host host 0<>/dev/vport0p1 > /run/bridge-result 2>&1 ||
+    timeout 65 /bridge-client /panel.metallib host host --scanout \
+        3>/run/frame 0<>/dev/vport0p1 > /run/bridge-result 2>&1 ||
         { cat /run/bridge-result; exit 1; }
     cat /run/bridge-result
     cat /run/bridge-result > /dev/tty1
     grep -Fqx 'RX PASS libxnu_m2v AIR Radeon 890M 3x1048576' /run/bridge-result
+    grep -Fqx 'RX PASS libxnu_m2v BGRA8 Radeon 890M 3x4096000' /run/bridge-result
+    test "$(stat -c %s /run/frame)" -eq 16384016
+    : >/run/input
+    echo 'RX CHECK Radeon scanout'
+    present
+    sleep 4
+    kill -TERM "$presenter"
+    wait "$presenter"
+    rm /run/frame /run/input
 fi
 echo 'ryxunx   /   Testing virtual Ethernet, Wi-Fi and Bluetooth LE' >/dev/tty1
 sh -e /radios.sh

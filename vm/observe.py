@@ -62,6 +62,31 @@ def console_pixels(rgb, portrait, font, wake, cpus, charge, mirror=False):
     return True
 
 
+def radeon_pixels(f, portrait=False, mirror=False):
+    """Check the second pass after virtio, guest KMS and optional scaling."""
+    offset = f.tell()
+    width = 1920 if mirror else (1600 if portrait else 2560)
+    # Check both sides of viewport, scissor and colour transitions. The
+    # moving software cursor stays outside this set.
+    xs = (0, 95, 96, 143, 144, 151, 320, 960, 1735, 1736, 1823, 1824, 1919) if mirror else (
+        0, 70, 71, 127, 128, 191, 192, 1300, 2428, 2429, 2559)
+    ys = (0, 24, 25, 48, 122, 972, 1036, 1037, 1079) if mirror else (
+        0, 36, 37, 63, 64, 127, 128, 1536, 1537, 1599)
+    for dy in ys:
+        for dx in xs:
+            if mirror:
+                x, y = (2*(dx-96)+1)*20//27, (2*dy+1)*20//27
+            else:
+                x, y = dx, dy
+            inside = 71 <= x < 2429 and 37 <= y < 1537
+            want = bytes((255*(x//64%2), 255*(y//64%2), 255)) if inside else bytes(3)
+            u, v = (1599-y, x) if portrait and not mirror else (dx, dy)
+            f.seek(offset+3*(v*width+u))
+            if f.read(3) != want:
+                return False
+    return True
+
+
 class Monitor:
     def __init__(self, folder):
         self.folder = folder
@@ -84,7 +109,7 @@ class Monitor:
             if "return" in msg:
                 return msg["return"]
 
-    def check_frame(self, console=None):
+    def check_frame(self, console=None, raster=False):
         path = self.folder / "frame.ppm"
         self.run("screendump", filename=str(path))
         with path.open("rb") as f:
@@ -95,6 +120,8 @@ class Monitor:
             size = (1600, 2560) if portrait else (2560, 1600)
             if (w, h) != size or f.readline().strip() != b"255":
                 return False
+            if raster:
+                return radeon_pixels(f, portrait=portrait)
             if console is not None:
                 return console_pixels(f.read(w*h*3), portrait, *console)
             offset = f.tell()
@@ -108,12 +135,14 @@ class Monitor:
                     return False
         return True
 
-    def check_mirror(self, console=None):
+    def check_mirror(self, console=None, raster=False):
         path = self.folder / "external.ppm"
         self.run("screendump", device="rx-secondary", head=0, filename=str(path))
         with path.open("rb") as f:
             if (f.readline().strip(),f.readline().strip(),f.readline().strip()) != (b"P6",b"1920 1080",b"255"):
                 return False
+            if raster:
+                return radeon_pixels(f, mirror=True)
             if console is not None:
                 return console_pixels(f.read(), False, *console, mirror=True)
             offset = f.tell()
@@ -125,24 +154,28 @@ class Monitor:
                     return False
         return True
 
-    def exercise(self, console=None):
+    def exercise(self, console=None, raster=False):
         if console:
             console = (*console, self.charge)
         deadline = time.monotonic() + 40
-        while not self.check_frame(console):
+        while not self.check_frame(console, raster):
             if time.monotonic() > deadline:
                 raise RuntimeError("unexpected scanout dimensions or pixel values")
             time.sleep(0.5)
-        if console is None:
+        if raster:
+            print("RX PASS Radeon scanout=2560x1600 BGRA8", flush=True)
+        elif console is None:
             print("RX PASS scanout=2560x1600 pixels=6", flush=True)
         else:
             print(f"RX PASS XNU console glyphs wake={console[1]} cpus={console[2]}",flush=True)
         if os.environ.get("RX_MIRROR") == "1":
-            while not self.check_mirror(console):
+            while not self.check_mirror(console, raster):
                 if time.monotonic() > deadline:
                     raise RuntimeError("unexpected second scanout or letterboxing")
                 time.sleep(.5)
-            if console:
+            if raster:
+                print("RX PASS Radeon mirror=1920x1080 BGRA8", flush=True)
+            elif console:
                 print(f"RX PASS XNU mirror glyphs wake={console[1]} ac={int(self.charge)}", flush=True)
             else:
                 print("RX PASS mirror=1920x1080 fit=1728x1080 border=96",flush=True)
@@ -191,15 +224,17 @@ def main():
     monitor = None
     console = None
     wakes = []
+    rendered = 0
     for line in sys.stdin.buffer:
         sys.stdout.buffer.write(line)
         sys.stdout.buffer.flush()
         event = re.fullmatch(rb"RX CHECK XNU console wake=(\d+) cpus=(\d+)", line.strip())
-        if b"RX CHECK scanout" in line or event:
+        if b"RX CHECK scanout" in line or event or line.strip() == b"RX CHECK Radeon scanout":
             if waiting:
                 raise RuntimeError("Missing display handoff")
             waiting = True
             console = None
+            raster = line.strip() == b"RX CHECK Radeon scanout"
             if event:
                 wake, cpus = int(event[1]), int(event[2])
                 if wake != len(wakes) or not 1 <= cpus <= 99:
@@ -213,8 +248,10 @@ def main():
             if monitor is None:
                 monitor = Monitor(folder)
             try:
-                monitor.exercise(console)
-                if console:
+                monitor.exercise(console, raster)
+                if raster:
+                    rendered += 1
+                elif console:
                     wakes.append(console[1])
                 else:
                     tested += 1
@@ -226,7 +263,8 @@ def main():
         if b"RX CHECK guest-s2idle-button" in line:
             monitor.power_button()
     expected = 2 + int(os.environ.get("RX_IDLE", "0"))
-    if failed or waiting or tested != expected or (wakes and len(wakes) != expected):
+    if (failed or waiting or tested != expected or (wakes and len(wakes) != expected)
+            or rendered != int(os.environ.get("RX_M2V", "0"))):
         raise SystemExit("Visual verification incomplete")
 
 

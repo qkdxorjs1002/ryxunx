@@ -109,6 +109,14 @@ grep -Fqx 'RX PASS post-resume display+input' "$log"
 if [[ ${RX_M2V:-0} == 1 ]]; then
     grep -Fqx 'RX PASS libxnu_m2v AIR Radeon 890M 3x1048576' "$log"
     [[ $(grep -c '^RX bridge AIR round=[123] words=1048576 wrong=0$' "$log") == 3 ]]
+    grep -Fqx 'RX PASS libxnu_m2v BGRA8 Radeon 890M 3x4096000' "$log"
+    for pass in 1 2 3; do
+        grep -Fqx "RX bridge raster pass=$pass pixels=4096000 wrong=0" "$log"
+    done
+    grep -Fqx 'RX PASS Radeon scanout=2560x1600 BGRA8' "$log"
+    if [[ $RX_MIRROR == 1 ]]; then
+        grep -Fqx 'RX PASS Radeon mirror=1920x1080 BGRA8' "$log"
+    fi
 fi
 if [[ -n ${XNU_IMAGE:-} ]]; then
     [[ $(grep -c '^RX PASS Intel Mach-O staged' "$log") == 2 ]]

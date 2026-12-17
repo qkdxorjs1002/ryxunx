@@ -86,10 +86,12 @@ path="fixture.rs"
 metal2vulkan-devtools={path="../gpu/xnu-cpu-metal/src/metal2vulkan/crates/metal2vulkan-devtools"}
 TOML
 cp vm/gpu/fixture.rs "$M2V/fixture/"
-llvm-as vm/gpu/words.air.ll -o "$M2V/fixture/words.bc"
+for stage in vertex fragment words; do
+    llvm-as "vm/gpu/$stage.air.ll" -o "$M2V/fixture/$stage.bc"
+done
 cd "$M2V/fixture"
 cp "$repo/vm/gpu/fixture.lock" Cargo.lock
-cargo run --quiet --locked --manifest-path Cargo.toml -- words.bc words.metallib
+cargo run --quiet --locked --manifest-path Cargo.toml -- vertex.bc fragment.bc words.bc panel.metallib
 )
 clients() (
     cd "$repo"
@@ -118,11 +120,11 @@ case ${1:-} in
         clients
         mkdir -p "$M2V/cache"
         cc -std=gnu11 -O2 -Wall -Wextra -Werror -I"$b/include" vm/gpu/bridge.c -L"$lib" -lxnu_m2v -Wl,-rpath,"$lib" -o "$M2V/bridge"
-        timeout 75 "$M2V/bridge" "$M2V/fixture/words.metallib" "$VK_DRIVER_FILES" "$M2V/cache" 2>&1 | tee "$M2V/device.log" |tail -22
+        timeout 75 "$M2V/bridge" "$M2V/fixture/panel.metallib" "$VK_DRIVER_FILES" "$M2V/cache" 2>&1 | tee "$M2V/device.log" |tail -22
         timeout 80 python3 vm/gpu/stream.py
         ;;
     gpu-air)
-        [[ -x $M2V/client && -x $M2V/server && -s $M2V/fixture/words.metallib &&
+        [[ -x $M2V/client && -x $M2V/server && -s $M2V/fixture/panel.metallib &&
            -r $lib/libxnu_m2v.so ]] || { echo 'Run Run-VM.cmd gpu-air-build first' >&2; exit 1; }
         export RX_M2V=1
         bash vm/build.sh

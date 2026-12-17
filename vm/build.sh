@@ -70,7 +70,7 @@ extra=()
 if [[ ${RX_M2V:-0} == 1 ]]; then
     : "${M2V:?Missing local Metal bridge}"
     cp "$M2V/client" "$stage/bridge-client"
-    cp "$M2V/fixture/words.metallib" "$stage/"
+    cp "$M2V/fixture/panel.metallib" "$stage/"
     extra+=(virtio_pci virtio_console)
 fi
 # Resolve against the guest kernel, never WSL's running kernel.

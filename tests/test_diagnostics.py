@@ -169,6 +169,17 @@ class TestReport(unittest.TestCase):
         self.assertNotIn("mac.metal_correct",ev["counts"])
         check_clear(self,str(ev))
 
+    def test_native_and_translated_raster_are_distinct(self):
+        result = classify("RX PASS libxnu_m2v BGRA8 Radeon 890M 3x4096000\n"
+                          "RX PASS Radeon scanout=2560x1600 BGRA8\n"
+                          "RX PASS Radeon mirror=1920x1080 BGRA8")
+        self.assertEqual(result["counts"], {"gpu.air_raster":1, "gpu.air_scanout":1,
+                                           "gpu.air_mirror":1})
+        result = classify("RX_MAC raster pass=1 pixels=4096000 wrong=1\n"
+                          "RX_MAC raster BGRA8 2560x1600 x3 verified")
+        self.assertEqual(result["counts"], {"mac.raster_error":1,"mac.raster":1})
+        self.assertEqual(result["first_issue"]["event"], "mac.raster_error")
+
     def test_power_and_console_events(self):
         data = "\n".join((
             "RX PASS FKI battery=76% ac=1 charging=1 uv=11850000",
