@@ -6,10 +6,17 @@ on:
         description: Optional age X25519 public recipient for a one-day encrypted open XNU test build
         required: false
         type: string
+      diskless_provider:
+        description: Compile XNULinux's open provider into the diskless DEVELOPMENT kernel only
+        required: false
+        default: false
+        type: boolean
   push:
     branches: [main]
     paths:
       - 'mac/kernel.sh'
+      - 'mac/open_provider.py'
+      - 'xnu/development/**'
       - 'mac/ci.sh'
       - 'xnu/amd-*.patch'
       - 'xnu/ryxunx_amd.h'
@@ -51,6 +58,8 @@ jobs:
           command -v ninja || brew install ninja
           command -v cmake || brew install cmake
       - name: Build the X86_64 DEVELOPMENT kernel
+        env:
+          RX_DISKLESS_PROVIDER: ${{ inputs.diskless_provider && '1' || '0' }}
         run: bash mac/ci.sh XNU bash mac/kernel.sh
       - name: Seal only the open source kernel for the requesting test machine
         if: github.event_name == 'workflow_dispatch' && inputs.recipient != ''

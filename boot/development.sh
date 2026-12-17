@@ -62,6 +62,8 @@ unset INSTALL_VM RX_FRAME_DIR RX_POINTER
 rc=0
 timeout -k 5 "${SECONDS_LIMIT:-55}" qemu-system-x86_64 -nodefaults -no-user-config \
     -machine q35,accel=kvm -m 6G -smp "$smp" -cpu "$cpu" -no-reboot -nic none \
+    -object rng-random,filename=/dev/urandom,id=rx-seed \
+    -device virtio-rng-pci,rng=rx-seed,romfile= \
     -name "ryxunx | Public XNU | $CPU_PROFILE | $VCPUS CPUs" -display gtk,zoom-to-fit=on \
     -L "$ROOT/usr/share/qemu" -device VGA,vgamem_mb=32,romfile=,edid=on,xres=2560,yres=1600 \
     -drive "if=pflash,format=raw,readonly=on,file=$ROOT/usr/share/OVMF/OVMF_CODE_4M.fd" \

@@ -209,6 +209,7 @@ def run(args):
         env = os.environ.copy()
         env.pop("TRUSTCACHE_HEADERS", None)
         env.pop("XNU_EXTRA_HEADERS", None)
+        env.pop("RX_DISKLESS_PROVIDER", None)
         env.update(KDKROOT=str(kit), OUT=str(work), XNU_SRC=str(work/"xnu"))
         extra = work/"extra-headers"
         if "TrustCache" in includes:
@@ -226,6 +227,8 @@ def run(args):
             return 0
     check(not kernel.name.startswith("kernel.compile-check"), "Compile-check kernel not accepted")
     data = intel_slice(read(kernel))
+    check(b"ryxunx-diskless-only" not in data and b"_rx_provider_ready" not in data,
+          "The diskless open provider cannot be used with a KDK collection")
     version = KERNEL_VERSION.search(data)
     check(struct.unpack_from("<I", data, 12)[0] == 2 and version and
           version[1].decode() == DARWIN and version[2] == b"DEVELOPMENT",

@@ -64,6 +64,7 @@ struct firmware_info {
     u32 revision, vendor_length;
     uint16_t vendor[64];
     u64 tsc_hz;
+    const u8 *boot_seed;
 };
 static void config_node(const char *name, const char *alias, const struct acpi_table *item) {
     node(name,3,0);
@@ -75,7 +76,8 @@ static void tree(boot_args *ba, u32 rd, u32 length, const struct acpi_table *cfg
                  u64 runtime, const u8 *system_id, const struct firmware_info *fw) {
     u32 seed[16];
     u64 extent[]={rd,length};
-    entropy(seed);
+    if (fw && fw->boot_seed) x_memcpy(seed,fw->boot_seed,sizeof(seed));
+    else entropy(seed);
     dt=(u8 *)(uintptr_t)ba->deviceTreeP;
     limit=dt+PAGE;
     node("device-tree",2,2);
@@ -87,6 +89,7 @@ static void tree(boot_args *ba, u32 rd, u32 length, const struct acpi_table *cfg
     prop("compatible",platform,sizeof(platform));
     node("chosen",1,1);
     prop("random-seed",seed,sizeof(seed));
+    for (unsigned i=0; i<16; ++i) ((volatile u32 *)seed)[i]=0;
     node("memory-map",length ? 1 : 0,0);
     if (length) prop("RAMDisk",extent,sizeof(extent));
     node("efi",fw ? 3 : 1,runtime ? 3 : 2);

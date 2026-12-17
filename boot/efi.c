@@ -51,6 +51,25 @@ static void check(EFI_STATUS status, const char *s) {
         stop(s);
     }
 }
+/* OVMF's VirtioRngDxe offers EFI_RNG_ALGORITHM_RAW. Request the Intel
+ * booter's full 64 bytes before ExitBootServices and erase local copies.
+ * Only the separate diskless lab is configured with this device. */
+static void development_seed(u8 *dst) {
+    EFI_GUID protocol = EFI_RNG_PROTOCOL_GUID;
+    EFI_RNG_ALGORITHM raw = EFI_RNG_ALGORITHM_RAW;
+    EFI_HANDLE *handles = NULL;
+    UINTN n = 0;
+    check(BS->LocateHandleBuffer(ByProtocol,&protocol,NULL,&n,&handles),"Locate EFI RNG");
+    for (UINTN i=0; i<n; i++) {
+        EFI_RNG_PROTOCOL *rng = NULL;
+        if (EFI_ERROR(BS->HandleProtocol(handles[i],&protocol,(void **)&rng))) continue;
+        if (EFI_ERROR(rng->GetRNG(rng,&raw,64,dst))) continue;
+        FreePool(handles);
+        serial("RX EFI RNG raw seed available\r\n");
+        return;
+    }
+    stop("No EFI raw entropy source");
+}
 static EFI_FILE_HANDLE open_asset(EFI_FILE_HANDLE dir, CHAR16 *name, u32 maximum, u32 *size) {
     EFI_FILE_HANDLE f;
     check(dir->Open(dir,&f,name,EFI_FILE_MODE_READ,0),"File open");
@@ -212,6 +231,11 @@ EFI_STATUS efi_main(EFI_HANDLE handle, EFI_SYSTEM_TABLE *st) {
     struct acpi_table acpi={};
     struct firmware_info fw={};
     get_firmware(st,&acpi,&fw);
+    u8 boot_seed[64];
+    if (RX_DISKLESS) {
+        development_seed(boot_seed);
+        fw.boot_seed=boot_seed;
+    }
     Boot_Video video={};
     gop_video(&video);
     u32 kcsize, rdsize=0, idsize;
@@ -276,7 +300,7 @@ EFI_STATUS efi_main(EFI_HANDLE handle, EFI_SYSTEM_TABLE *st) {
     ba->MemoryMap=addr+3*PAGE;
     get_clocks(&fw,ba);
     if (RX_DISKLESS) {
-        const char args[]="-v serial=3";
+        const char args[]="-v serial=3 ryxunx_diskless=1";
         x_memcpy(ba->CommandLine,args,sizeof(args));
         serial(RX_STANDALONE ? "RX development kernel: no KC or root disk\r\n" :
                                "RX development kernel: single kernel fileset, no root disk\r\n");
@@ -292,6 +316,8 @@ EFI_STATUS efi_main(EFI_HANDLE handle, EFI_SYSTEM_TABLE *st) {
     Print(L"Ready to enter XNU. Kernel diagnostics on COM1.\r\n");
     runtime(handle,st,ba,window);
     tree(ba,rd,rdsize,&acpi,(u64)st->RuntimeServices,system_id,&fw);
+    if (RX_DISKLESS)
+        for (unsigned i=0; i<sizeof(boot_seed); i++) ((volatile u8 *)boot_seed)[i]=0;
     serial("Handing CPU to XNU. Awaiting kernel output.\r\n");
     out(0x21,255); out(0xa1,255);
     enter_legacy(&state);

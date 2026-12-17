@@ -8,6 +8,12 @@ source sources.env
 [[ $(uname -s) == Darwin ]] || { echo 'Requires a Mac with Xcode 26' >&2; exit 2; }
 : "${OUT:=$PWD/build}"
 : "${JOBS:=4}"
+case ${RX_DISKLESS_PROVIDER:=0} in
+    0) ;;
+    1) [[ -z ${KDKROOT:-} && -z ${TRUSTCACHE_HEADERS:-} && -z ${XNU_EXTRA_HEADERS:-} ]] ||
+        { echo 'The open provider is for the private diskless DEVELOPMENT test only' >&2; exit 2; } ;;
+    *) exit 2 ;;
+esac
 if [[ -n ${KDKROOT:-} ]]; then
     [[ -d "$KDKROOT/System/Library" && ${GITHUB_ACTIONS:-} != true ]] ||
         { echo 'KDK builds are local only. Set KDKROOT to a valid kit.' >&2; exit 2; }
@@ -68,6 +74,10 @@ patch -f -F 0 -p1 -d "$work/src" < xnu/hosted-io.patch
 } >> "$work/src/config/Private.x86_64.MacOSX.exports"
 cp xnu/ryxunx_console.h xnu/ryxunx_console.inc "$work/src/osfmk/console/"
 patch -f -F 0 -p1 -d "$work/src/osfmk/console" < xnu/hosted-console.patch
+if [[ $RX_DISKLESS_PROVIDER == 1 ]]; then
+    [[ $kernel_name == kernel.compile-check ]] || exit 2
+    python3 mac/open_provider.py "$work/src" "$work/mbedtls"
+fi
 cd "$work"
 source_sdk=$(cd "$(xcrun --sdk macosx --show-sdk-path)" && pwd -P)
 version=$(xcrun --sdk macosx --show-sdk-version)
@@ -132,6 +142,13 @@ while read -r sym; do
     grep -Fqx "$sym" "$work/symbols" || { echo "Missing XNU service $sym" >&2; exit 1; }
 done <"$repo/xnu/hosted-io.exports"
 echo '::notice title=Intel XNU services::Verified CPU, clock, console and six XNULinux driver calls'
+if [[ $RX_DISKLESS_PROVIDER == 1 ]]; then
+    grep -Fqx _rx_provider_ready "$work/symbols"
+    echo '::notice title=Open provider::Diskless test image with XNULinux provider and Mbed TLS'
+elif grep -Fqx _rx_provider_ready "$work/symbols"; then
+    echo 'Unexpected diskless provider in normal kernel' >&2
+    exit 1
+fi
 otool -hv "$kernel"
 shasum -a 256 "$kernel"
 if [[ ${GITHUB_ACTIONS:-} == true ]]; then
