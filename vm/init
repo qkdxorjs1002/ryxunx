@@ -207,6 +207,14 @@ check_clock() {
     test "$ns" -le 1000000000
     test "$ticks" -gt 0
     echo "RX PASS Darwin machine cpus=$cpus slots=$slots mask=$mask ns=$ns ticks=$ticks checks=$reads wake=$1"
+    if test -e /darwin-local; then
+        local_reads=$(cat "$dir/gs_checks")
+        faults=$(cat "$dir/gs_faults")
+        visits=$(cat "$dir/gs_visits")
+        test "$local_reads" -eq "$reads" && test "$faults" -eq "$cpus" || exit 1
+        test "$visits" -gt "$(cat "$dir/switches")"
+        echo "RX PASS Darwin GS cpus=$cpus checks=$local_reads traps=$faults visits=$visits wake=$1"
+    fi
 }
 
 resume_check() {

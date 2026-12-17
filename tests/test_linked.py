@@ -66,6 +66,19 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def local_kernel():
+    entries = {name[1:]:TEXT+P+112+8*i for i,name in enumerate(
+        linked.MACHINE+linked.SERVICES+linked.BATTERY+linked.MEMORY)}
+    entries.update(rx_fki_console_write=TEXT+P+400, rx_fki_bind_cpu=TEXT+P+408,
+                   rx_fki_cpu_geometry=TEXT+P+1536, cpu_number=TEXT+P+416,
+                   scdatas=TEXT+2*P+128, cpu_data_ptr=TEXT+2*P+3584)
+    data = kernel(**entries)
+    struct.pack_into("<4I",data,P+1536,1,128,24,0)
+    for off in (128,3584):
+        struct.pack_into("<Q",data,4*P+off,entries["scdatas"])
+    return data
+
+
 class DevelopmentBoot(unittest.TestCase):
     def setUp(self):
         private = tempfile.TemporaryDirectory()
@@ -190,6 +203,27 @@ class DevelopmentBoot(unittest.TestCase):
         entries["pmap_free_pages"] = CONST+32
         with self.assertRaisesRegex(ValueError,"XNU memory entry"):
             render(entries)
+
+    def test_per_cpu_bases_must_be_bounded_and_private(self):
+        original = local_kernel()
+        self.path.write_bytes(original)
+        header = linked.header(self.path,digest(original))
+        self.assertIn("RX_HAS_LOCAL 1",header)
+        self.assertIn("RX_XNU_CPU_COUNT 0x18ULL",header)
+        self.assertIn("RX_XNU_CPU_STRIDE 0x80ULL",header)
+        for offset, fmt, value in ((0,"I",2),(4,"I",0),(4,"I",65536),
+                                   (8,"I",28),(8,"I",257),(12,"I",128)):
+            bad = original.copy()
+            struct.pack_into("<"+fmt,bad,P+1536+offset,value)
+            self.path.write_bytes(bad)
+            with self.subTest(field=offset,value=value),self.assertRaisesRegex(ValueError,"per-CPU"):
+                linked.header(self.path,digest(bad))
+        for offset in (128,3584,3592):
+            bad = original.copy()
+            bad[4*P+offset] ^= 1
+            self.path.write_bytes(bad)
+            with self.subTest(pointer=offset),self.assertRaisesRegex(ValueError,"per-CPU"):
+                linked.header(self.path,digest(bad))
 
     def test_wrong_cpu_entry_layout_and_writable_code(self):
         for location,fmt,value in [(4,"I",0x100000c),(12,"I",m.FILESET),

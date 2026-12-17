@@ -44,6 +44,9 @@ if [[ -n ${XNU_IMAGE:-} ]]; then
         if grep -Fqx '#define RX_HAS_MEMORY 1' "$OUT/modules/rx_linked.h"; then
             touch "$stage/darwin-memory"
         fi
+        if grep -Fqx '#define RX_HAS_LOCAL 1' "$OUT/modules/rx_linked.h"; then
+            touch "$stage/darwin-local"
+        fi
     fi
     echo 'Private VM image includes a local XNU kernel. Do not distribute.'
 fi

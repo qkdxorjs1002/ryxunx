@@ -25,7 +25,32 @@ SERVICES = ("_rx_fki_io_activate", "_linux64_disk_rw", "_linux64_disk_size",
 BATTERY = ("_rx_fki_battery_publish", "_ryxunx_power_read")
 MEMORY = ("_rx_fki_memory_init", "_pmap_valid_page", "_pmap_free_pages",
           "_pmap_next_page", "_pmap_next_page_hi", "_pmap_next_page_large")
+LOCAL = ("_rx_fki_bind_cpu", "_rx_fki_cpu_geometry", "_cpu_number", "_scdatas", "_cpu_data_ptr")
 ALIAS = VM + 0x1a000000
+
+
+def cpu_geometry(table, low, image, text, data, const):
+    """Derive GS bases from compiler layout information in this exact build."""
+    check(all(n in table for n in LOCAL), "incomplete XNU per-CPU symbols")
+    bind, geometry, number, records, pointers = (table[n] for n in LOCAL)
+    first, end = text[b"__TEXT"]
+    check(all(first <= a < end and list(table.values()).count(a) == 1 for a in (bind,number)),
+          "invalid XNU per-CPU code")
+    check(geometry % 4 == 0 and low <= geometry <= low+len(image)-16 and
+          (end <= geometry <= data.addr-16 or const.addr <= geometry <= const.addr+const.size-16),
+          "invalid XNU per-CPU description")
+    version, stride, count, self_offset = struct.unpack_from("<4I", image, geometry-low)
+    check(version==1 and 1 <= count <= 256 and 64 <= stride <= 65536 and stride%8==0 and
+          self_offset%8==0 and self_offset <= stride-8, "invalid XNU per-CPU geometry")
+    check(records%64==0 and pointers%8==0 and
+          data.addr <= records <= data.addr+data.size-count*stride and
+          data.addr <= pointers <= data.addr+data.size-count*8 and
+          (records+count*stride <= pointers or pointers+count*8 <= records),
+          "invalid XNU per-CPU data bounds")
+    check(struct.unpack_from("<Q",image,records-low+self_offset)[0]==records and
+          struct.unpack_from(f"<{count}Q",image,pointers-low)==(records,)+(0,)*(count-1),
+          "unexpected initial XNU per-CPU bindings")
+    return {"CPU_COUNT":count,"CPU_STRIDE":stride}
 
 
 def layout(image):
@@ -90,7 +115,7 @@ def header(path, expected):
     required = {"_"+n for n in FUNCTIONS+DATA}
     table = {}
     for name, address in symbols(path):
-        if name in required or name == "_rx_fki_console_write" or name in MACHINE + SERVICES + BATTERY + MEMORY:
+        if name in required or name == "_rx_fki_console_write" or name in MACHINE + SERVICES + BATTERY + MEMORY + LOCAL:
             check(name not in table, "ambiguous kernel entry")
             table[name] = address
     check(required <= set(table), "missing platform symbols")
@@ -122,6 +147,13 @@ def header(path, expected):
     else:
         for n in MEMORY:
             table.pop(n, None)
+    local = {}
+    if LOCAL[0] in table or LOCAL[1] in table:
+        check(memory, "per-CPU entry requires hosted memory")
+        local = cpu_geometry(table,low,staged,text,data,const)
+    else:
+        for n in LOCAL:
+            table.pop(n,None)
     page = table["_DTRootNode"] & -PAGE
     check(const.addr <= page and page + PAGE <= const.addr + const.span and const.perm == 1,
           "unexpected late-read-only segment")
@@ -137,13 +169,14 @@ def header(path, expected):
     entries = {"LOW":low, "BYTES":len(staged), "CODE":first & -PAGE,
                "HIB":hib & -PAGE, "HIB_END":(hib_end+PAGE-1) & -PAGE,
                "CODE_END":(end+PAGE-1) & -PAGE, "RW":data.addr, "RW_END":data.addr+data.span,
-               "TREE_ALIAS":ALIAS, "LATE":page, **{k[1:]:v for k,v in table.items()}}
+               "TREE_ALIAS":ALIAS, "LATE":page, **local, **{k[1:]:v for k,v in table.items()}}
     return ("#define RX_LINKED 1\n#define RX_STAGED_SHA256 {" + digest + "}\n" +
             f"#define RX_HAS_CONSOLE {int(console is not None)}\n" +
             f"#define RX_HAS_MACHINE {int(bool(machine))}\n" +
             f"#define RX_HAS_IO {int(bool(services))}\n" +
             f"#define RX_HAS_BATTERY {int(bool(battery))}\n" +
             f"#define RX_HAS_MEMORY {int(memory)}\n" +
+            f"#define RX_HAS_LOCAL {int(bool(local))}\n" +
             "".join(f"#define RX_XNU_{key} {value:#x}ULL\n"
                     for key, value in sorted(entries.items())))
 
@@ -159,5 +192,6 @@ if __name__ == "__main__":
         print("RX measured self-built Darwin 25 development kernel for VM-only platform test")
     else:
         data = ("#define RX_LINKED 0\n#define RX_HAS_CONSOLE 0\n#define RX_HAS_MACHINE 0\n"
-                "#define RX_HAS_IO 0\n#define RX_HAS_BATTERY 0\n#define RX_HAS_MEMORY 0\n")
+                "#define RX_HAS_IO 0\n#define RX_HAS_BATTERY 0\n#define RX_HAS_MEMORY 0\n"
+                "#define RX_HAS_LOCAL 0\n")
     args.output.write_text(data, encoding="ascii")

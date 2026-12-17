@@ -30,4 +30,7 @@ EOF
     grep -Fqx '#include "rx_foreign.inc"' world.S
 )
 patch -s -f -p1 -d "$OUT/modules" < linux/world-x86.patch
+if grep -Fqx '#define RX_HAS_LOCAL 1' "$OUT/modules/rx_linked.h"; then
+    patch -s -f -F 0 -p1 -d "$OUT/modules" < linux/world-gs.patch
+fi
 cp linux/rx_foreign.inc "$OUT/modules/"

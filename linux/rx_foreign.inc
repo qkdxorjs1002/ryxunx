@@ -4,6 +4,18 @@
  * host API calls, no Linux addresses in the request. See rx_mailbox. */
 #include "fki_boot.h"
 #include "rx_io.h"
+#include "rx_linked.h"
+#if RX_HAS_LOCAL
+    /* A deliberate exception in the disposable VM. The common trap
+     * handler must restore Linux's original GS as well as its CR3. */
+    cmpq $3, 0x58(%rdi)
+    jne .Lrx_no_test_fault
+    leaq .Lrx_gs_expected_fault(%rip), %rax
+    movq %rax, 0xf8(%rdi)
+.Lrx_gs_expected_fault:
+    ud2
+.Lrx_no_test_fault:
+#endif
     movq 0x800(%rdi), %r8
     movq %cr3, %rax
     movq %rax, 32(%r8)

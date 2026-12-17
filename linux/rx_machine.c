@@ -24,6 +24,7 @@
 #include <linux/workqueue.h>
 #include <crypto/sha2.h>
 #include <asm/desc.h>
+#include <asm/fsgsbase.h>
 #include <asm/nospec-branch.h>
 #include <asm/processor.h>
 #include <asm/traps.h>
@@ -126,6 +127,12 @@ module_param(darwin_tsc, ulong, 0444);
 #endif
 
 static int map(struct rx_world *w, unsigned long va, u64 pa, u64 prot);
+#if RX_HAS_LOCAL
+static unsigned long gs_visits, gs_faults, gs_checks;
+module_param(gs_visits, ulong, 0444);
+module_param(gs_faults, ulong, 0444);
+module_param(gs_checks, ulong, 0444);
+#endif
 #if RX_HAS_MEMORY
 #include "rx_ram.h"
 #endif
@@ -378,6 +385,9 @@ static int visit(struct m0_ctl *c)
 	unsigned long flags, saved_cr2;
 	u64 status;
 	int rc = 0, cpu, tr;
+#if RX_HAS_LOCAL
+	unsigned long linux_base;
+#endif
 
 	flags = fki_enter(NULL, NULL);
 	cpu = fki_cpu_id();
@@ -386,6 +396,17 @@ static int visit(struct m0_ctl *c)
 		rc = -EINVAL;
 		goto out;
 	}
+#if RX_HAS_LOCAL
+	if (cpu >= RX_XNU_CPU_COUNT || !cpu_feature_enabled(X86_FEATURE_FSGSBASE) ||
+	    !(__read_cr4() & X86_CR4_FSGSBASE)) {
+		rc = -ENODEV;
+		goto out;
+	}
+	linux_base = rdgsbase();
+	c->lin_gs = linux_base;
+	c->for_gs = RX_XNU_scdatas + cpu * RX_XNU_CPU_STRIDE;
+	c->expected_ud = 0;
+#endif
 	saved_cr2 = read_cr2();
 	c->lin_cr3 = __read_cr3();
 	native_store_gdt(&gdtr);
@@ -399,6 +420,23 @@ static int visit(struct m0_ctl *c)
 	c->lin_nmi_top = per_cpu(cpu_tss_rw, cpu).x86_tss.ist[IST_INDEX_NMI];
 	c->lin_nmi_entry = gate_offset((gate_desc *)idtr.address + X86_TRAP_NMI);
 	status = m0_world_enter(c);
+#if RX_HAS_LOCAL
+	if (unlikely(rdgsbase() != linux_base)) {
+		wrgsbase(linux_base);
+		rc = -EIO;
+	} else {
+		gs_visits++;
+	}
+	if (c->mode == M0_MODE_UD) {
+		if (status == (0x100 | X86_TRAP_UD) && c->fault_vec == X86_TRAP_UD &&
+		    c->expected_ud && c->fault_rip == c->expected_ud && !rc) {
+			gs_faults++;
+			status = c->status = c->fault_vec = c->fault_rip = 0;
+		} else {
+			rc = -EIO;
+		}
+	}
+#endif
 	write_cr2(saved_cr2);
 	native_store_gdt(&after);
 	if (memcmp(&after, &gdtr, sizeof(after)))
@@ -562,6 +600,12 @@ static long verify_platform(void *arg)
 	descriptor_tables(w->ctl);
 	w->ctl->for_cr3 = virt_to_phys(w->root);
 	memset(r, 0, sizeof(*r));
+#if RX_HAS_LOCAL
+	w->ctl->mode = M0_MODE_UD;
+	if (visit(w->ctl))
+		return -EIO;
+	r->logical_cpu = UINT_MAX;
+#endif
 	r->expected_cpus = fki_num_cpus();
 	r->portrait = portrait;
 	r->draw_console = RX_HAS_CONSOLE && (visited_cpus + 1 == r->expected_cpus);
@@ -593,6 +637,11 @@ static long verify_platform(void *arg)
 	    r->video_width != 2560 || r->video_height != 1600 || r->portrait != portrait)
 		return -EPROTO;
 	linked_major = r->darwin;
+#if RX_HAS_LOCAL
+	if (r->logical_cpu != cpu)
+		return -EPROTO;
+	gs_checks++;
+#endif
 #if RX_HAS_MACHINE
 	if (check_machine(r, true)) {
 		pr_err("ryxunx: CPU validation failed cpu=%u subtype=%u line=%u slots=%u mask=%u ns=%llu tsc=%llu\n",
@@ -803,8 +852,16 @@ static long advance_power(void *arg)
 	w->ctl->for_cr3 = virt_to_phys(w->root);
 	w->ctl->mode = 1;
 	r->request = resume ? RX_REQUEST_WAKE : RX_REQUEST_PARK;
+#if RX_HAS_LOCAL
+	r->logical_cpu = UINT_MAX;
+#endif
 	if (visit(w->ctl))
 		return -EIO;
+#if RX_HAS_LOCAL
+	if (r->logical_cpu != smp_processor_id())
+		return -EPROTO;
+	gs_checks++;
+#endif
 #if RX_HAS_MACHINE
 	if (check_machine(r, false))
 		return -EPROTO;
@@ -885,6 +942,12 @@ static int __init rx_machine_init(void)
 		     offsetof(struct m0_ctl, for_cr3) != 0x10 ||
 		     offsetof(struct m0_ctl, for_idtr) != 0x90 ||
 		     offsetof(struct m0_ctl, nmi_unexpected) != 0xe0);
+#if RX_HAS_LOCAL
+	BUILD_BUG_ON(offsetof(struct m0_ctl, lin_gs) != 0xe8 ||
+		     offsetof(struct m0_ctl, for_gs) != 0xf0 ||
+		     offsetof(struct m0_ctl, expected_ud) != 0xf8 ||
+		     sizeof(struct m0_ctl) > M0_OFF_MBOX || M0_MODE_UD != 3);
+#endif
 	if (!boot_cpu_has(X86_FEATURE_HYPERVISOR) ||
 	    !dmi_match(DMI_PRODUCT_NAME, "ryxunx-fki-test") ||
 	    !boot_cpu_has(X86_FEATURE_NX) || fki_version() != FKI_VERSION)

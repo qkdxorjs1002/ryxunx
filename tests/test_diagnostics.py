@@ -202,6 +202,12 @@ class TestReport(unittest.TestCase):
                                                   "darwin_one_second_ns":999999999})
         self.assertNotIn(PRIVATE, str(result))
 
+    def test_per_cpu_roundtrips_hide_addresses(self):
+        good = "RX PASS Darwin GS cpus=24 checks=28 traps=24 visits=12851 wake=2"
+        event = classify("\n".join((good,good.replace("traps=24","traps=0"),good+" "+PRIVATE)))
+        self.assertEqual(event["counts"], {"linux.darwin_gs":1})
+        self.assertNotIn(PRIVATE,str(event))
+
     def test_darwin_memory_accounting(self):
         good = "RX PASS Darwin RAM pages=16384 free=15869 large=512 checks=26 wake=2"
         found = classify("\n".join([good, good+" "+PRIVATE, good.replace("15869", "16384"),

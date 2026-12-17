@@ -10,7 +10,7 @@
 #define RX_PLATFORM_DATA 8192
 #define RX_PLATFORM_SIZE (RX_PLATFORM_TEXT + RX_PLATFORM_CONST + RX_PLATFORM_DATA)
 #define RX_BOOT_SLOT 256
-#define RX_BOOT_VERSION 10
+#define RX_BOOT_VERSION 11
 #define RX_VIDEO_PA 0x1c000000
 #define RX_VIDEO_BYTES (2560 * 1600 * 4)
 #ifndef __ASSEMBLY__
@@ -33,6 +33,7 @@ struct rx_boot_record {
     unsigned long long darwin_ns, darwin_tsc;
     unsigned long long ram_cookie;
     unsigned int ram_free;
+    unsigned int logical_cpu;
     unsigned int request;
     unsigned long long ticks, frequency, disk_size;
     struct fki_power power;

@@ -103,6 +103,23 @@ static int linked_machine(struct rx_boot_record *r)
     r->thread_slots = state.thread_slots;
     r->darwin_ns = state.elapsed_ns;
     r->darwin_tsc = state.elapsed_tsc;
+#if RX_HAS_LOCAL
+    /* GS must identify an actual cpu_data_t in this kernel's array.
+     * Ask XNU to register it, then read back via its cpu_number(). */
+    typedef int (*bind_t)(unsigned int,unsigned int,uintptr_t);
+    typedef int (*number_t)(void);
+    uintptr_t base;
+    __asm__ volatile("rdgsbase %0" : "=r"(base) :: "memory");
+    uintptr_t offset = base - RX_XNU_scdatas;
+    if (offset >= RX_XNU_CPU_COUNT * RX_XNU_CPU_STRIDE ||
+        offset % RX_XNU_CPU_STRIDE) return 100;
+    unsigned int index = offset / RX_XNU_CPU_STRIDE;
+    if (index >= r->expected_cpus || RX_FN(rx_fki_bind_cpu,bind_t)(index,r->apic,base))
+        return 101;
+    int logical = RX_FN(cpu_number,number_t)();
+    if (logical < 0 || (unsigned)logical != index) return 102;
+    r->logical_cpu = (unsigned)logical;
+#endif
     return 0;
 }
 #endif
