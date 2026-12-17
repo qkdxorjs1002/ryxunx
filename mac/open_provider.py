@@ -58,6 +58,33 @@ def osfmk_services(unit, text):
     return text
 
 
+def q35_platform(source):
+    """Keep IOPanicPlatform as fallback and all normal matching checks."""
+    for folder, target, unit in (
+        ("osfmk/i386", "acpi.c", "q35_machine.inc"),
+        ("iokit/Kernel", "IOPlatformExpert.cpp", "q35_iokit.inc"),
+    ):
+        parent = source/folder
+        check((parent/target).is_file(), "Missing Q35 registration site")
+        shutil.copyfile(ADAPTER/unit, parent/unit)
+        shutil.copyfile(ADAPTER/"q35_madt.h", parent/"q35_madt.h")
+        with (parent/target).open("a") as stream:
+            stream.write(f'\n#include "{unit}"\n')
+    catalogue = source/"iokit/KernelConfigTables.cpp"
+    text = catalogue.read_text()
+    before = '''    "   {"
+    "     'IOClass'         = IOPanicPlatform;"'''
+    driver = '''    "   {"
+    "     'IOClass'         = RyxunxQ35Platform;"
+    "     'IOProviderClass' = IOPlatformExpertDevice;"
+    "     'IOProbeScore'    = 1000:32;"
+    "   },"
+'''
+    check(text.count(before)==1 and "RyxunxQ35Platform" not in text,
+          "Review XNU's IOKit catalogue")
+    catalogue.write_text(text.replace(before, driver+before))
+
+
 def configure(source, mbed):
     check(not any(os.environ.get(k) for k in ("KDKROOT","XNU_EXTRA_HEADERS","TRUSTCACHE_HEADERS")),
           "Do not mix the open diskless profile and KDK builds")
@@ -69,6 +96,7 @@ def configure(source, mbed):
     check(pins["MBEDTLS_REV"]==REV and pins["MBEDTLS_VERSION"]=="3.6.8",
           "Review XNULinux's pinned Mbed TLS version")
     checkout(mbed)
+    q35_platform(source)
     dest = source/"osfmk/ryxunx_cc"
     dest.mkdir()
     shutil.copytree(PROJECT/"upstream/xnu-patches/corecrypto/include", dest/"api")

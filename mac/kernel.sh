@@ -151,8 +151,10 @@ done <"$repo/xnu/hosted-io.exports"
 echo '::notice title=Intel XNU services::Verified CPU, clock, console and seven driver calls'
 if [[ $RX_DISKLESS_PROVIDER == 1 ]]; then
     grep -Fqx _rx_provider_ready "$work/symbols"
+    grep -Fqx _rx_q35_discover "$work/symbols"
+    grep -Fq RyxunxQ35Platform "$work/symbols"
     echo '::notice title=Open provider::Diskless test image with XNULinux provider and Mbed TLS'
-elif grep -Fqx _rx_provider_ready "$work/symbols"; then
+elif grep -Eq '(_rx_provider_ready|_rx_q35_discover|RyxunxQ35Platform)' "$work/symbols"; then
     echo 'Unexpected diskless provider in normal kernel' >&2
     exit 1
 fi
