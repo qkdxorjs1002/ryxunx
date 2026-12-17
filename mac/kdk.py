@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import plistlib
 import re
 import shutil
@@ -21,10 +22,12 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 TAG = "12377.121.6"
 TARGET = "26.5"
+RELEASE = "25F71"
 DARWIN = "25.5.0"
 KIT_NAME = re.compile(r"KDK_26\.5_(25F[0-9]+[a-z]?)\.kdk")
 KERNEL_VERSION = re.compile(rb"Darwin Kernel Version ([0-9.]+):[^\0\n]{0,240}/(DEVELOPMENT|RELEASE)_X86_64")
-NEEDED = ("com.apple.kernel", "com.apple.kec.corecrypto", "com.apple.filesystems.apfs")
+NEEDED = ("com.apple.kernel", "com.apple.kec.corecrypto", "com.apple.security.AppleImage4",
+          "com.apple.driver.AppleMobileFileIntegrity", "com.apple.filesystems.apfs")
 
 
 def check(ok, msg):
@@ -42,6 +45,9 @@ def choose(kit, kits=Path("/Library/Developer/KDKs")):
         found = [kit.expanduser().resolve()]
     else:
         found = [p for p in kits.glob("KDK_26.5_*.kdk") if p.is_dir() and KIT_NAME.fullmatch(p.name)]
+        release = kits/f"KDK_{TARGET}_{RELEASE}.kdk"
+        if release in found:
+            found = [release]
     check(len(found) == 1, "Specify exactly one installed 26.5 kit with --kdk")
     path = found[0].resolve()
     match = KIT_NAME.fullmatch(path.name)
@@ -55,6 +61,21 @@ def check_volume(volume, build):
     check(info.get("ProductVersion") == TARGET and info.get("ProductBuildVersion") == build,
           f"The target root must be Tahoe {TARGET} {build}. Select it with --volume.")
     check((volume/"System/Library/Extensions").is_dir(), "Missing extension repository")
+
+
+def check_compiler():
+    """Read the target object without running Intel code on the host."""
+    version = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-version"],
+                                      text=True).strip()
+    check(version.startswith("26."), f"Select macOS SDK 26.x with DEVELOPER_DIR (found {version})")
+    source = b"#ifndef __x86_64__\n#error Intel target required\n#endif\nint rx_probe(void){return 0;}\n"
+    with tempfile.TemporaryDirectory(prefix="ryxunx-arch-") as temp:
+        obj = Path(temp)/"target.o"
+        subprocess.run(["xcrun", "--sdk", "macosx", "clang", "-arch", "x86_64", "-ffreestanding",
+                        "-Werror", "-x", "c", "-c", "-", "-o", str(obj)], input=source, check=True)
+        data = intel_slice(read(obj, 1 << 20))
+        check(struct.unpack_from("<I", data, 12)[0] == 1, "Expected Intel MH_OBJECT")
+    print(f"RX COMPILER host={platform.machine()} target=x86_64 sdk={version} object=verified")
 
 
 def intel_slice(data):
@@ -184,31 +205,29 @@ def run(args):
         print(name, "present" if name in includes else "not found in kit or --headers")
     volume = args.volume.expanduser().resolve()
     issues = []
-    try:
-        check_volume(volume, build)
-    except (ValueError, OSError) as err:
-        issues.append(str(err))
+    if args.action in ("check", "collection"):
+        try:
+            check_volume(volume, build)
+        except (ValueError, OSError) as err:
+            issues.append(str(err))
     tools = ("xcrun", "xcodebuild", "cmake", "ninja", "git", "make", "ditto", "kmutil")
     missing = [name for name in tools if not shutil.which(name)]
     if missing:
         issues.append("Missing tools: " + ", ".join(missing))
     if shutil.which("xcrun"):
-        sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-version"],
-                                     text=True).strip()
-        print("macOS SDK", sdk)
-        if not sdk.startswith("26."):
-            issues.append("Xcode with macOS SDK 26.x required")
-    if args.action == "check":
+        check_compiler()
+    if args.action in ("check-host", "check"):
         for problem in issues:
-            print("Collection prerequisite:", problem)
+            print("Missing prerequisite:", problem)
         if "TrustCache" not in includes:
             print("A kernel built with fallback headers is limited to compile checks")
         if issues:
             return 2
-        print("RX PASS KDK and volume check")
+        print("RX PASS Intel reference and build tools (target volume not checked)"
+              if args.action == "check-host" else "RX PASS KDK and volume check")
         return 0
+    check(not issues, "\n".join(issues))
     if args.action == "collection":
-        check(not issues, "\n".join(issues))
         check("TrustCache" in includes or args.kernel,
               "Use --headers for matching TrustCache or --kernel for your verified build")
     check(not args.kernel or args.action == "collection", "Use --kernel only with collection")
@@ -266,15 +285,15 @@ def run(args):
                "required": list(NEEDED), "kernel_sha256": digest(kernel),
                "collections": {kc.name: digest(kc) for kc in (boot, system)}}
     (output/"manifest.json").write_text(json.dumps(summary, indent=2)+"\n", encoding="utf8")
-    print(f"RX VERIFIED Intel filesets corecrypto APFS boot={len(members)} system={len(sys_members)}")
+    print(f"RX VERIFIED Intel filesets corecrypto AppleImage4 AMFI APFS boot={len(members)} system={len(sys_members)}")
     print("Local files only. No installation or change to boot configuration.")
     return 0
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("action", choices=("check", "build", "collection"), nargs="?", default="check")
-    cli.add_argument("--kdk", type=Path, help="installed KDK_26.5_25F….kdk folder")
+    cli.add_argument("action", choices=("check-host", "check", "build", "collection"), nargs="?", default="check")
+    cli.add_argument("--kdk", type=Path, help="installed KDK_26.5_25F71.kdk folder")
     cli.add_argument("--headers", type=Path, help="matching external headers under a common parent")
     cli.add_argument("--kernel", type=Path, help="existing verified Intel development kernel")
     cli.add_argument("--volume", type=Path, default=Path("/"), help="matching local Tahoe 26.5 root")

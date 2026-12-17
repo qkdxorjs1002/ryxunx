@@ -12,15 +12,29 @@ permissions:
   contents: read
 jobs:
   cli:
-    runs-on: macos-26-intel
-    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: x86_64
+            runner: macos-26-intel
+          - host: arm64
+            runner: macos-26
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
       - name: Check Intel kmutil arguments without building a host collection
         run: |
-          test "$(uname -m)" = x86_64
+          test "$(uname -m)" = "${{ matrix.host }}"
           bash -n mac/Check-KDK.command
           python3 mac/kdk.py --help
           bash mac/ci.sh KDK python3 -m unittest discover -s tests -p 'test_kdk.py' -v
+      - name: Cross-build public Intel XNU on Apple silicon without a KDK
+        if: matrix.host == 'arm64'
+        run: |
+          command -v ninja || brew install ninja
+          command -v cmake || brew install cmake
+          JOBS=3 bash mac/ci.sh Cross-XNU bash mac/kernel.sh

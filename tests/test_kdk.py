@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 from pathlib import Path
+from unittest.mock import patch
+import argparse
+import contextlib
+import io
 import plistlib
 import struct
 import subprocess
@@ -46,6 +50,43 @@ class KDKTests(unittest.TestCase):
             with self.subTest(bad=bad[:12]), self.assertRaises(ValueError):
                 self.reference.write_bytes(bad)
                 kdk.kit_kernel(self.kit)
+
+    def test_prefer_release_kit(self):
+        preferred = self.tmp/"KDK_26.5_25F71.kdk"
+        (preferred/"System/Library").mkdir(parents=True)
+        self.assertEqual(kdk.choose(None, self.tmp), (preferred, "25F71"))
+        self.assertEqual(kdk.choose(self.kit, self.tmp), (self.kit, "25F100"))
+
+    def test_check_host_does_not_probe_boot_volume(self):
+        args = argparse.Namespace(action="check-host", kdk=self.kit, headers=None,
+                                  volume=self.tmp/"no-target-volume", kernel=None)
+        with contextlib.redirect_stdout(io.StringIO()), \
+                patch.object(kdk.sys, "platform", "darwin"), \
+                patch.object(kdk.os, "geteuid", return_value=501, create=True), \
+                patch.dict(kdk.os.environ, {"GITHUB_ACTIONS":"false"}), \
+                patch.object(kdk, "check_compiler") as cc, \
+                patch.object(kdk.shutil, "which", return_value="/bin/tool"), \
+                patch.object(kdk, "check_volume") as check_volume:
+            self.assertEqual(kdk.run(args), 0)
+            check_volume.assert_not_called()
+            cc.assert_called_once()
+            args.action = "check"
+            check_volume.side_effect = ValueError("wrong target")
+            self.assertEqual(kdk.run(args), 2)
+            check_volume.assert_called_once_with(args.volume, "25F100")
+
+    def test_reject_wrong_cross_target(self):
+        def compile_object(argv, **kwargs):
+            self.assertEqual(argv[argv.index("-arch")+1], "x86_64")
+            Path(argv[argv.index("-o")+1]).write_bytes(macho(kind=1, arch=0x100000c))
+        with patch.object(kdk.subprocess, "check_output", return_value="26.5"), \
+                patch.object(kdk.subprocess, "run", side_effect=compile_object):
+            with self.assertRaisesRegex(ValueError, "x86_64"):
+                kdk.check_compiler()
+
+    @unittest.skipUnless(sys.platform=="darwin", "Requires Xcode")
+    def test_cross_compiler(self):
+        kdk.check_compiler()
 
     def test_fat_arch_ranges(self):
         fat = struct.pack(">7I", 0xcafebabe, 1, 0x1000007, 3, 32, len(self.data), 0)+b"\0"*4

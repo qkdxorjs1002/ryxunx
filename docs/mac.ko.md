@@ -8,7 +8,7 @@
 | 구성요소 | 기준 |
 |---|---|
 | 공개 XNU | [xnu-12377.121.6](https://github.com/apple-oss-distributions/xnu/tree/xnu-12377.121.6), Darwin 25.5.0 |
-| KDK | [Apple Developer 다운로드](https://developer.apple.com/download/all/)의 macOS 26.5용 Kernel Debug Kit. x86_64 커널이 있어야 합니다. |
+| KDK | [Apple Developer 다운로드](https://developer.apple.com/download/all/?q=Kernel%20Debug%20Kit)에서 Kernel Debug Kit 26.5 build **25F71**. x86_64 커널이 있어야 합니다. |
 | 커널 모음의 대상 | KDK와 빌드 번호가 같은 Tahoe 26.5의 로컬 시스템 볼륨 |
 | 툴체인 | Xcode 26.x, macOS SDK 26.x, Python 3, Git, CMake, Ninja |
 | 결과 폴더 | 기본값 `~/ryxunx-build/intel-tahoe-…`. 실행할 때마다 새 폴더를 만듭니다. |
@@ -21,17 +21,30 @@
 ## 1. 사전 점검
 
 터미널에서 저장소 루트로 이동한 뒤 실행합니다. Finder에서는
-`mac/Check-KDK.command`를 열 수 있습니다. 키트가 한 개면 자동 탐색합니다.
+`mac/Check-KDK.command`를 열 수 있습니다. 여러 키트 중에서는 정식 25F71을 우선합니다.
+다른 26.5 키트는 소스 태그와 참조 커널, 대상 볼륨이 모두 일치해야 합니다.
+
+M4 Pro 등 Apple Silicon에서도 Mac 자체의 OS를 바꿀 필요가 없습니다. 먼저 아래 검사를
+실행하세요. 임시 파일로 x86_64 Mach-O 오브젝트를 만들어 검사하고 바로 정리합니다.
+대상 볼륨이나 Intel 프로그램 실행은 필요 없습니다. KDK 파일 자체는 로컬에 둡니다.
+
+```sh
+python3 mac/kdk.py check-host
+```
+
+Xcode가 여럿이면 해당 터미널의 `DEVELOPER_DIR`로 Xcode 26.x를 지정합니다.
+전체 커널 모음 단계에는 **Intel용 Tahoe 26.5 (25F71)** 시스템 볼륨이 필요합니다.
+다음 명령은 현재 루트가 대상과 일치하는 경우에만 사용합니다.
 
 ```sh
 python3 mac/kdk.py check
 ```
 
 키트가 여럿이거나 현재 Mac과 다른 시스템을 대상으로 하는 경우 실제 경로를 지정합니다.
-아래의 `25Fxxx`는 설치한 키트의 빌드 번호로 바꿉니다.
+아래 경로는 정식 배포판 예시입니다.
 
 ```sh
-export KDKROOT=/Library/Developer/KDKs/KDK_26.5_25Fxxx.kdk
+export KDKROOT=/Library/Developer/KDKs/KDK_26.5_25F71.kdk
 python3 mac/kdk.py check --volume "/Volumes/Tahoe 26.5"
 ```
 
@@ -70,7 +83,7 @@ Apple의 Intel 공개 XNU 안내에 따라 링크할 수 없는 AppleIntelTGLGra
 `kmutil`에서 거절하면 오류를 기록하고 중단합니다.
 
 성공 시 `BootKernelExtensions.kc`, `SystemKernelExtensions.kc`, `manifest.json`이
-생성됩니다. 검사기가 실제 Mach-O 멤버를 열어 커널·corecrypto·APFS가 모두 있는지
+생성됩니다. 검사기가 실제 Mach-O 멤버를 열어 커널·corecrypto·AppleImage4·AMFI·APFS가 모두 있는지
 확인합니다. 이 단계는 모음의 구조와 구성만 검사합니다. Apple의 안내는 부팅할 기기에서
 해당 커널 캐시를 만들도록 요구합니다. 별도 Mac의 결과를 다른 PC의 부팅용 파일로 단정하거나
 기존 설치본에 덮어쓰지 마세요.
