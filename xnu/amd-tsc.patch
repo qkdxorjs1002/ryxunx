@@ -8,7 +8,16 @@
  #include <i386/mp.h>
  #include <i386/machine_routines.h>
  #include <i386/proc_reg.h>
-@@ -162,6 +163,27 @@
+@@ -131,6 +132,8 @@
+ 	return frequency;
+ }
+ 
++#include "ryxunx_clock.inc"
++
+ /*
+  * Initialize the various conversion factors needed by code referencing
+  * the TSC.
+@@ -162,6 +165,19 @@
  
  			return;
  		}
@@ -21,17 +30,9 @@
 +		uint64_t cpu = EFI_get_frequency("TSCFrequency");
 +		uint64_t bus = EFI_get_frequency("FSBFrequency");
 +
-+		if (bus < Mega || cpu < bus || cpu > 100ULL * Giga) {
++		if (rx_apply_timebase(cpu, bus)) {
 +			panic("ryxunx: no valid AMD TSC/bus timebase");
 +		}
-+		busFreq = bus;
-+		tscFreq = cpu;
-+		busFCvtt2n = (Giga << 32) / busFreq;
-+		tscFCvtt2n = (Giga << 32) / tscFreq;
-+		busFCvtn2t = 0xFFFFFFFFFFFFFFFFULL / busFCvtt2n;
-+		tscFCvtn2t = 0xFFFFFFFFFFFFFFFFULL / tscFCvtt2n;
-+		tscGranularity = tscFreq / busFreq;
-+		bus2tsc = tmrCvt(busFCvtt2n, tscFCvtn2t);
 +		return;
  	}
  

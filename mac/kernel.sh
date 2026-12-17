@@ -55,10 +55,11 @@ elif [[ ! -e "$work/src/EXTERNAL_HEADERS/TrustCache/API.h" ]]; then
     kernel_name=kernel.compile-check
     echo 'Compile test only. TrustCache runtime compatibility is unverified.'
 fi
-cp xnu/ryxunx_amd.h "$work/src/osfmk/i386/"
+cp xnu/ryxunx_amd.h xnu/ryxunx_hosted.h xnu/ryxunx_cpu.inc xnu/ryxunx_clock.inc "$work/src/osfmk/i386/"
 for diff in xnu/amd-*.patch; do
     patch -f -p1 -d "$work/src/osfmk/i386" < "$diff"
 done
+patch -f -F 0 -p1 -d "$work/src/osfmk/i386" < xnu/hosted-machine.patch
 cp xnu/ryxunx_console.h xnu/ryxunx_console.inc "$work/src/osfmk/console/"
 patch -f -F 0 -p1 -d "$work/src/osfmk/console" < xnu/hosted-console.patch
 cd "$work"

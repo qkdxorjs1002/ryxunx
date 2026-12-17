@@ -1,0 +1,45 @@
+--- a/cpuid.c
++++ b/cpuid.c
+@@ -960,14 +960,11 @@
+  * Must be invoked either when executing single threaded, or with
+  * independent synchronization.
+  */
+-void
+-cpuid_set_info(void)
++static void
++rx_describe_boot_cpu(void)
+ {
+ 	i386_cpu_info_t         *info_p = &cpuid_cpu_info;
+ 	boolean_t               enable_x86_64h = TRUE;
+-
+-	/* Perform pre-cpuid workarounds (since their effects impact values returned via cpuid) */
+-	cpuid_do_precpuid_was();
+ 
+ 	cpuid_set_generic_info(info_p);
+ 
+@@ -1080,12 +1077,20 @@
+ 	DBG("    cpu_subtype: 0x%08x\n", info_p->cpuid_cpu_subtype);
+ 
+ 	info_p->cpuid_model_string = ""; /* deprecated */
+-
++}
++
++void
++cpuid_set_info(void)
++{
++	/* Perform pre-cpuid workarounds (since their effects impact values returned via cpuid) */
++	cpuid_do_precpuid_was();
++	rx_describe_boot_cpu();
+ 	/* Init CPU LBRs */
+-	i386_lbr_init(info_p, true);
+-
+-	do_cwas(info_p, FALSE);
+-}
++	i386_lbr_init(&cpuid_cpu_info, true);
++	do_cwas(&cpuid_cpu_info, FALSE);
++}
++
++#include "ryxunx_cpu.inc"
+ 
+ static struct table {
+ 	uint64_t        mask;
