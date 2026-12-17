@@ -49,24 +49,30 @@ build() (
     if [[ $name == XnuEthernet ]]; then
         flags+=(-DKERNEL_PRIVATE=1 -I"$work/ethernet")
     fi
-    xcrun --sdk macosx clang++ "${flags[@]}" -c "upstream/kexts/$name/$name.cpp" -o "$obj"
+    src="upstream/kexts/$name/$name.cpp"
+    if [[ $name == RyxunxPower ]]; then
+        src=mac/drivers/RyxunxPower.cpp
+        flags+=(-Ilinux)
+    fi
+    xcrun --sdk macosx clang++ "${flags[@]}" -c "$src" -o "$obj"
     xcrun lipo "$obj" -verify_arch x86_64
     xcrun nm -gj "$obj" >"$obj.exports"
     xcrun nm -uj "$obj" >"$obj.imports"
     grep -qx _native_kext_start "$obj.exports"
     grep -qx _native_kext_stop "$obj.exports"
     printf '%s\n' "$@" | LC_ALL=C sort >"$obj.expected"
-    grep '^_linux64_' "$obj.imports" | LC_ALL=C sort >"$obj.hostcalls"
+    grep -E '^_(linux64_|ryxunx_)' "$obj.imports" | LC_ALL=C sort >"$obj.hostcalls"
     diff -u "$obj.expected" "$obj.hostcalls"
     echo "RX PASS $name x86_64 object, $# host calls"
 )
 # Report all independent compiler diagnostics in a single runner invocation.
 rc=0
-for driver in XnuDisk XnuInput XnuEthernet; do
+for driver in XnuDisk XnuInput XnuEthernet RyxunxPower; do
     case $driver in
         XnuDisk) calls=(_linux64_disk_size _linux64_disk_rw _linux64_disk_sync) ;;
         XnuInput) calls=(_linux64_input_read) ;;
         XnuEthernet) calls=(_linux64_net_send _linux64_net_recv) ;;
+        RyxunxPower) calls=(_ryxunx_power_read) ;;
     esac
     set +e
     build "$driver" "${calls[@]}" >"$work/$driver.log" 2>&1
