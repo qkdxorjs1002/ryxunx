@@ -157,6 +157,21 @@ def digest(file):
             h.update(part)
     return h.hexdigest()
 
+
+def development_kernel(kernel):
+    check(not kernel.name.startswith("kernel.compile-check"), "Compile-check kernel not accepted")
+    data = intel_slice(read(kernel))
+    check(b"ryxunx-diskless-only" not in data and b"_rx_provider_ready" not in data,
+          "The diskless open provider cannot be used with a KDK collection")
+    version = KERNEL_VERSION.search(data)
+    check(struct.unpack_from("<I", data, 12)[0] == 2 and version and
+          version[1].decode() == DARWIN and version[2] == b"DEVELOPMENT",
+          "Expected a compatible Intel DEVELOPMENT kernel")
+    revision = re.search(rb"xnu-([0-9.]+)(?:~|/|-)", version[0])
+    check(not revision or revision[1].decode() == TAG,
+          "Intel development kernel names a different XNU tag")
+
+
 def run(args):
     check(sys.platform == "darwin" and os.geteuid() != 0,
           "Run as your regular account on the Mac")
@@ -225,14 +240,7 @@ def run(args):
             check(args.action == "build", "Unverified public TrustCache ABI. Collection stopped")
             print("RX COMPILE ONLY", work/"intel"/"kernel.compile-check")
             return 0
-    check(not kernel.name.startswith("kernel.compile-check"), "Compile-check kernel not accepted")
-    data = intel_slice(read(kernel))
-    check(b"ryxunx-diskless-only" not in data and b"_rx_provider_ready" not in data,
-          "The diskless open provider cannot be used with a KDK collection")
-    version = KERNEL_VERSION.search(data)
-    check(struct.unpack_from("<I", data, 12)[0] == 2 and version and
-          version[1].decode() == DARWIN and version[2] == b"DEVELOPMENT",
-          "Expected a compatible Intel DEVELOPMENT kernel")
+    development_kernel(kernel)
     print("Linked Intel kernel", kernel, digest(kernel), flush=True)
     if args.action == "build":
         return 0

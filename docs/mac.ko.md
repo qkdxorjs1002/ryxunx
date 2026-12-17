@@ -77,13 +77,14 @@ Apple의 Intel 공개 XNU 안내에 따라 링크할 수 없는 AppleIntelTGLGra
 
 ## Intel IOKit 드라이버 검사
 
-Xcode 26에서 `bash mac/drivers.sh`를 실행합니다. 원본 XnuDisk와 XnuInput, XnuEthernet을
+Xcode 26에서 `bash mac/drivers.sh`를 실행합니다. XnuDisk, XnuInput, XnuEthernet과
+Linux 전원 상태를 IOPMPowerSource에 전달하는 RyxunxPower를
 각각 x86_64 오브젝트로 컴파일합니다. SDK에서 빠진 HID 헤더는
 [IOHIDFamily](https://github.com/apple-oss-distributions/IOHIDFamily/tree/e31e90a24c27ad6cbe981650d12a1a4124065b03)에서,
 이더넷은 [IONetworkingFamily](https://github.com/apple-oss-distributions/IONetworkingFamily/tree/bb910e2b458939f6b1f53c0fa6907f258b431ea4)와
 동일한 XNU 태그의 네트워크 인터페이스 및 버퍼 헤더에서 가져옵니다.
 
-스크립트는 각 오브젝트의 시작·종료 함수와 필요한 `linux64_*` 호출을 대조합니다.
+스크립트는 각 오브젝트의 시작·종료 함수와 필요한 `linux64_*` 및 `ryxunx_power_read` 호출을 대조합니다.
 이 결과만으로 커널 모음에 연결되거나 장치가 인식됐다고 판단할 수 없습니다.
 Mac에 드라이버를 설치하거나 적재하지 않습니다.
 
@@ -112,6 +113,12 @@ BGRA8 화면 세 장의 모든 픽셀을 대조합니다. 원격 시험과 같�
 `RX_DISKLESS_PROVIDER=1 bash mac/kernel.sh`로 실행합니다. KDK를 지정한 경우 거부합니다.
 개발 VM의 UEFI 시드와 CPU 난수원, CTR-DRBG를 사용하며 원본의 자체 시험과
 XNU의 등록 절차를 유지합니다. macOS 설치·로그인이나 실사용 보안 검증에는 쓰지 마세요.
+
+별도 x86_64 Linux에서 `bash tools/provider-test.sh`로 독립 시험을 재현할 수 있습니다.
+RDRAND, GCC 또는 Clang, OpenSSL 개발 파일과 AddressSanitizer·UndefinedBehaviorSanitizer가
+필요합니다. 원본의 OpenSSL 비교 시험과 24스레드 난수 생성 시험을 실행합니다.
+이 결과는 커널 안에서의 등록 여부와 구분합니다. 이미 받은 Mbed TLS를 쓰려면
+`MBEDTLS`에 원본이 지정한 커밋의 변경 없는 Git 작업 경로를 설정합니다.
 
 `Intel XNU` 워크플로를 수동으로 실행할 때만 선택적으로 age 공개 수신자를 넣습니다.
 공개 수신자를 지정하면 직접 컴파일한 공개 커널 한 파일만 암호화해 하루간 저장합니다.

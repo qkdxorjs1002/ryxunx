@@ -53,6 +53,24 @@ class KDKTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             kdk.intel_slice(fat+self.data[:-1])
 
+    def test_separate_development_and_diskless_profiles(self):
+        renamed = self.tmp/"my-local-kernel"
+        renamed.write_bytes(self.data)
+        kdk.development_kernel(renamed)
+        for marker in (b"ryxunx-diskless-only", b"_rx_provider_ready"):
+            renamed.write_bytes(self.data + b"\0" + marker)
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError,"diskless"):
+                kdk.development_kernel(renamed)
+        for bad in (self.data.replace(b"121.6",b"121.8"), self.data.replace(b"25.5",b"25.6"),
+                    self.data.replace(b"DEVELOPMENT",b"RELEASE"), collection(kdk.NEEDED)):
+            renamed.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                kdk.development_kernel(renamed)
+        check = self.tmp/"kernel.compile-check.copy"
+        check.write_bytes(self.data)
+        with self.assertRaisesRegex(ValueError,"Compile-check"):
+            kdk.development_kernel(check)
+
     def test_volume_match(self):
         info = self.tmp/"System/Library/CoreServices/SystemVersion.plist"
         info.parent.mkdir(parents=True)
