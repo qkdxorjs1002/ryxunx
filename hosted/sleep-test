@@ -1,0 +1,45 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Only the virtual machine can request this test, never the WSL host.
+set -eu
+# Keep each transition in one kernel log record. Linux console printk
+# can otherwise interrupt 16550 userspace writes at the FIFO boundary.
+exec >/dev/kmsg
+phase=init
+trap 'echo "RX FAIL hosted suspend phase=$phase"' EXIT
+test "$(cat /sys/class/dmi/id/product_name)" = ryxunx-hosted-vm
+grep -qx hosted-recovery /mode
+test -e /sleep-button
+case $(cat /sleep-test-mode) in
+    both) set -- s2idle deep ;;
+    s2idle) set -- s2idle ;;
+    deep) set -- deep ;;
+    *) exit 2 ;;
+esac
+for control in /sys/bus/acpi/devices/PNP0C0C*/power/wakeup /sys/bus/acpi/devices/LNXPWRBN*/power/wakeup; do
+    if test -w "$control"; then echo enabled >"$control"; fi
+done
+clock=/sys/class/rtc/rtc0/since_epoch
+counter=/sys/power/suspend_stats/success
+test -r "$clock" && test -r "$counter" || exit 2
+for kind in "$@"; do
+    phase=arm
+    grep -qw "$kind" /sys/power/mem_sleep
+    echo "$kind" >/sys/power/mem_sleep
+    echo "RX PM armed $kind"
+    phase=button
+    timeout 220 /sleep-button
+    phase=power
+    before=$(cat "$clock")
+    count=$(cat "$counter")
+    echo "RX PM requested $kind"
+    echo mem >/sys/power/state
+    phase=resume
+    delta=$(($(cat "$clock") - before))
+    test "$(cat "$counter")" -eq "$((count+1))"
+    test "$delta" -ge 3 && test "$delta" -lt 60 || exit 1
+    test -b /dev/nvme0n1 && test -c /dev/xnu-chan0 || exit 1
+    test -d /sys/class/net/xnu0 && test -d /sys/class/net/wlan0 || exit 1
+    echo "RX PM resumed $kind count=1 devices=present"
+done
+trap - EXIT

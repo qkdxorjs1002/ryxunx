@@ -39,6 +39,22 @@ if [[ ${RX_DRIVERS:-0} == 1 ]]; then
     export RX_FIRMWARE="$lab/firmware"
 fi
 unset XNU_IMAGE RX_LINKED XNU_SHA256 XNU_DEVELOPMENT
+if [[ $mode == hosted-kernel || $mode == hosted-kc || $mode == tahoe-hosted || $mode == hosted-recovery ]]; then
+    [[ $ACCEL == kvm && $# == 4 && $4 =~ ^[0-9a-f]{64}$ ]]
+    if [[ $mode == hosted-kernel ]]; then
+        [[ $3 == local ]]
+        export XNU_IMAGE=$lab/hosted/$4/kernel.development
+    else
+        [[ $3 == hosted ]]
+        export XNU_IMAGE=$lab/hosted/$4/BootKC.kc
+    fi
+    export XNU_SHA256=$4
+    if [[ ${RX_HOSTED_VENUS:-0} == 1 ]]; then
+        [[ $mode == tahoe-hosted || $mode == hosted-recovery ]]
+        exec bash tools/wsl-gpu.sh "$mode"
+    fi
+    exec bash hosted/run.sh "$mode"
+fi
 unset RX_METALLIB
 if [[ -n ${RX_MSL_SHA:-} ]]; then
     [[ ( $mode == gpu-air || $mode == gpu-drm ) && $RX_MSL_SHA =~ ^[0-9a-f]{64}$ ]] || exit 2
@@ -76,6 +92,10 @@ PY
     export RX_LINKED=1
 fi
 case $mode in
+    hosted-cpu)
+        [[ $ACCEL == kvm && ${3:-fixture} == fixture ]]
+        exec bash hosted/run.sh "$mode"
+        ;;
     tahoe-status)
         exec python3 -m boot.status "$OUT/tahoe-vm" "$ROOT/usr/share/OVMF/OVMF_VARS_4M.fd" ../local-media
         ;;

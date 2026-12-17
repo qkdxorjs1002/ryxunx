@@ -1,0 +1,24 @@
+--- a/xnulinux_x86_host.h
++++ b/xnulinux_x86_host.h
+@@ -12,5 +12,5 @@
+ 
+ #define XNULINUX_X86_HOST_MAGIC		0x3638584c554e5821ULL	/* "!XNULX86" */
+-#define XNULINUX_X86_HOST_VERSION	13
++#define XNULINUX_X86_HOST_VERSION	14
+ 
+ /*
+@@ -139,4 +139,14 @@
+ #define XNULINUX_X86_DISK_SLOT_SHIFT	8
+ 	unsigned long long disk_slots;
++	/* Version 14. Linux publishes a resume after parking every vCPU
++	 * inside idle(). XNU rebuilds its common clock before enabling IRQs. */
++	struct {
++		unsigned long long park_tsc;
++		unsigned long long elapsed_ns;
++		unsigned int generation;
++		unsigned int ready;
++		unsigned int ack;
++		unsigned int reserved;
++	} resume_clock;
+ };
+ #endif /* __ASSEMBLER__ */

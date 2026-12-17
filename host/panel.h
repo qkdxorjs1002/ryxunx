@@ -4,17 +4,15 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <xf86drmMode.h>
+#include "timing.h"
 
 /* Match the nominal rate to within 0.5 Hz. Some EDIDs list multiple rates
  * for the same dimensions or round 143.98 to 144. Never invent a timing. */
 static inline unsigned rx_millihz(const drmModeModeInfo *m)
 {
-    uint64_t period = (uint64_t)m->htotal * m->vtotal;
-    if (!period || !m->clock || !m->hdisplay || !m->vdisplay ||
-        (m->flags & (DRM_MODE_FLAG_INTERLACE | DRM_MODE_FLAG_DBLSCAN)) ||
-        m->vscan > 1)
+    if (!m->hdisplay || !m->vdisplay)
         return 0;
-    return ((uint64_t)m->clock * 1000000 + period / 2) / period;
+    return rx_scan_rate(m->clock, m->htotal, m->vtotal, m->flags, m->vscan);
 }
 
 static inline const drmModeModeInfo *rx_mode(const drmModeModeInfo *m, int n,

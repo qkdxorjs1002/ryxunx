@@ -9,12 +9,19 @@ case ${1:-} in
     ''|--vm) ;;
     *) echo "Usage: bash tools/check.sh [--vm]" >&2; exit 2 ;;
 esac
-for script in boot/*.sh host/*.sh mac/*.sh tools/*.sh vm/*.sh vm/gpu/*.sh vm/gpu/venus-fki vm/init vm/venus-init ryxunx-diag; do
+for script in boot/*.sh host/*.sh hosted/*.sh hosted/*-init hosted/sleep-test mac/*.sh tools/*.sh vm/*.sh vm/gpu/*.sh vm/gpu/venus-fki vm/init vm/battery-enable vm/venus-init ryxunx-diag; do
     bash -n "$script"
 done
 mkdir -p "$OUT"
 bash tools/fetch.sh --xnu
 python3 -m unittest discover -s tests -v
+cc -std=gnu11 -Wall -Wextra -Werror -O2 hosted/digitizer_test.c -o "$OUT/digitizer-test"
+"$OUT/digitizer-test"
+cc -std=gnu11 -Wall -Wextra -Werror -O2 hosted/hci_test.c -o "$OUT/hci-test"
+"$OUT/hci-test"
+cc -std=gnu11 -Wall -Wextra -Werror -O2 vm/att_test.c -o "$OUT/att-peer-test"
+"$OUT/att-peer-test"
+cc -std=gnu11 -Wall -Wextra -Werror -O2 -fsyntax-only hosted/power_button.c
 cc -std=gnu11 -Wall -Wextra -Werror -O2 xnu/topology_test.c -o "$OUT/topology"
 "$OUT/topology"
 cc -std=gnu11 -Wall -Wextra -Werror -O2 xnu/local_test.c -o "$OUT/local-test"

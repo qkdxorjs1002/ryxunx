@@ -7,6 +7,7 @@
 #include <xf86drm.h>
 #include "panel.h"
 #include "mirror.h"
+#include "../hosted/scanout.h"
 
 static void fixture(void)
 {
@@ -47,6 +48,20 @@ static void fixture(void)
     src[W]=0;
     rx_scanout(dst, P, src, W, H, 1, 2);
     assert(dst[H-1] == 1 && dst[H-2] == 0);
+    uint32_t *previous=malloc(W*H*sizeof(*src));
+    assert(previous);
+    assert(rx_right_up(dst,P*4,H,W,src,W*H*4,W,H,previous,0)==1);
+    assert(rx_right_up(dst,P*4,H,W,src,W*H*4,W,H,previous,1)==0);
+    src[W*H-1]=17;
+    assert(rx_right_up(dst,P*4,H,W,src,W*H*4,W,H,previous,1)==1);
+    assert(dst[(W-1)*P]==17 && dst[H-1]==0 && dst[P-1]==0);
+    assert(rx_right_up(dst,P*4,H,W,src,W*H*4-1,W,H,previous,1)<0);
+    assert(rx_right_up(dst,H*4-1,H,W,src,W*H*4,W,H,previous,1)<0);
+    uint32_t small[]={1,2,3,4}, scaled[24], history[4];
+    assert(rx_right_up(scaled,16,4,6,small,16,2,2,history,0)==1);
+    assert(scaled[0]==0 && scaled[20]==0 && scaled[4]==3 && scaled[7]==1 &&
+           scaled[16]==4 && scaled[19]==2);
+    free(previous);
     free(src); free(dst);
     int min[2]={10, 100}, max[2]={110, 300};
     for (int i = 0; i < 4; ++i) {

@@ -87,6 +87,13 @@ case ${1:-} in
         done
         echo 'RX PASS WSL-only Radeon compute x3'
         ;;
+    tahoe-hosted|hosted-recovery)
+        [[ ${ACCEL:-} == kvm && ${RX_HOSTED_VENUS:-0} == 1 && -s $XNU_IMAGE ]] || exit 2
+        export LD_LIBRARY_PATH="$OUT/venus/install/lib:$LD_LIBRARY_PATH"
+        export LIBGL_DRIVERS_PATH=$ROOT/usr/lib/x86_64-linux-gnu/dri
+        export __EGL_VENDOR_LIBRARY_FILENAMES=$ROOT/usr/share/glvnd/egl_vendor.d/50_mesa.json
+        exec bash hosted/run.sh "$1"
+        ;;
     gpu-drm)
         [[ ${RX_LINKED:-0} == 1 && ${ACCEL:-kvm} == kvm ]] || exit 2
         bash tools/venus-submit.sh

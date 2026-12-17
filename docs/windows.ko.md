@@ -3,6 +3,10 @@
 이 프로젝트는 개발 중입니다. 설치 대상은 QEMU의 전용 가상 디스크입니다.
 노트북의 EFI 파티션이나 실제 디스크를 VM에 연결하지 마세요.
 
+이미 Mac에서 BootKC를 만들었다면 [Linux와 XNU로 Tahoe 부팅하기](hosted.ko.md)를
+따르세요. `hosted-recovery`는 설치 디스크를 연결하지 않으며, `tahoe-hosted`는
+설치가 끝난 시험 사본을 임시 계층으로 보호한 뒤 실행합니다.
+
 ## 시작하기
 
 Windows에서 Python 3.11 이상과 WSLg를 사용할 수 있는 x86_64 WSL2 Debian 13 환경이 필요합니다.

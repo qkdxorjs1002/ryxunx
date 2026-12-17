@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Sourced by a disposable Q35 VM after its DMI check.
+# QEMU's unclaimed ivshmem device supplies only the virtual battery's
+# registers. Enable decoding through the PCI core before loading ACPI AC
+# and battery drivers, which read those registers during probe.
+telemetry=/sys/bus/pci/devices/0000:00:0d.0
+test "$(cat "$telemetry/vendor") $(cat "$telemetry/device")" = "0x1af4 0x1110"
+test ! -L "$telemetry/driver"
+# The Q35 DSDT uses 32-bit AML integers. Reject an unassigned or high
+# BAR before ACPI can truncate its address while reading the battery.
+read -r bar_start bar_end flags <<EOF
+$(sed -n 3p "$telemetry/resource")
+EOF
+test "$((bar_start))" -gt 0 && test "$((bar_end))" -le 4294967295 &&
+    test "$((bar_end-bar_start+1))" -eq 1048576 || {
+        echo 'RX FAIL battery BAR2 needs a low 1 MiB PCI window'
+        exit 1
+    }
+if test "$(cat "$telemetry/enable")" = 0; then echo 1 >"$telemetry/enable"; fi

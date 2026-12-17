@@ -1,0 +1,75 @@
+--- a/x86/xnu86/xnu86_foreign.c
++++ b/x86/xnu86/xnu86_foreign.c
+@@ -324,16 +324,6 @@
+ 	c->err_rip = f->rip;
+ 	c->err_cs = f->cs;
+ 	c->err_cr2 = cr2;
+-	if (!(f->cs & 3)) {
+-		/* XNU's kernel stack at the fault, for a backtrace (its frames: saved rbp, return address) */
+-		const u64 *sp = (const u64 *)f->rsp;
+-		unsigned int i;
+-
+-		c->bail_rip = f->rip;
+-		c->bail_rsp = f->rsp;
+-		for (i = 0; i < sizeof(c->bail_stack) / sizeof(c->bail_stack[0]); i++)
+-			c->bail_stack[i] = sp[i];
+-	}
+ }
+ 
+ /* Until XNU has its own IDT: any exception ends the run, with where it happened */
+--- a/x86/xnu86/xnu86_main.c
++++ b/x86/xnu86/xnu86_main.c
+@@ -2045,20 +2045,6 @@
+ 	WRITE_ONCE(v->bail_taken, 1);	/* never twice: a second one would land in xnu86_bail's own way out */
+ 	c->bail_rip = regs->ip;
+ 	c->bail_rsp = regs->sp;
+-	/*
+-	 * XNU's IDT routes #PF to XNU's IST7 handler (which expects XNU's GS_BASE, not Linux's): switch to Linux's IDT
+-	 * around copy_from_kernel_nofault() so any fault on the stack read reaches Linux's fixup_exception() cleanly.
+-	 */
+-	{
+-		struct desc_ptr saved_idtr;
+-
+-		store_idt(&saved_idtr);
+-		native_load_idt((const struct desc_ptr *)c->linux_idtr);
+-		for (i = 0; i < ARRAY_SIZE(c->bail_stack); i++)
+-			if (copy_from_kernel_nofault(&c->bail_stack[i], (void *)(regs->sp + 8 * i), 8))
+-				break;
+-		native_load_idt(&saved_idtr);
+-	}
+ 	regs->ip = (unsigned long)xnu86_bail;
+ 	regs->flags &= ~X86_EFLAGS_IF;
+ 	/*
+@@ -2640,18 +2626,10 @@
+ 		prof_report();
+ 		for (i = 0; i < active_ncpus; i++) {
+ 			struct fxk_cpu *vc = vcpus[i].c;
+-			int k;
+-
+ 			if (!vc)
+ 				continue;
+-			if ((vcpus[i].result == -ETIME && vc->bail_rsp) || (vc->err && vc->bail_rsp)) {
+-				pr_err("xnu86: XNU cpu%u %s at %#llx, stack %#llx:\n", i,
+-				       vcpus[i].result == -ETIME ? "taken out by the watchdog" : "faulted",
+-				       vc->bail_rip, vc->bail_rsp);
+-				for (k = 0; k < ARRAY_SIZE(vc->bail_stack); k += 4)
+-					pr_err("xnu86:   %016llx %016llx %016llx %016llx\n", vc->bail_stack[k],
+-					       vc->bail_stack[k + 1], vc->bail_stack[k + 2], vc->bail_stack[k + 3]);
+-			}
++			if (vcpus[i].result == -ETIME && vc->bail_rsp)
++				pr_info("xnu86: XNU cpu%u watchdog stop at %#llx\n", i, vc->bail_rip);
+ 			if (vc->err)
+ 				pr_err("xnu86: XNU cpu%u faulted: vector %llu, error code %#llx, at %#llx (cs %#llx), cr2 %#llx%s%pS\n",
+ 				       i, vc->err_vector, vc->err_code, vc->err_rip, vc->err_cs, vc->err_cr2,
+@@ -2743,6 +2721,11 @@
+ 	u8 *ba;
+ 	int err, i;
+ 
++	/* VM appliance: accept only the measured initrd and the
++	 * ephemeral NVMe overlay. The Data-volume importer is absent. */
++	if (*files || strcmp(kernel, "/lib/firmware/xnu86/kernel.development") ||
++	    (disk && strcmp(disk, "/dev/nvme0n1")))
++		return -EINVAL;
+ 	if (!(caps & FKI_CAP_X86_64))
+ 		return -ENODEV;
+ 	if (strlen(root) > 32 || strpbrk(root, "<>&")) {

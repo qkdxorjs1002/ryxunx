@@ -1,0 +1,49 @@
+--- a/x86/fxk/fxk_world.S
++++ b/x86/fxk/fxk_world.S
+@@ -487,8 +487,6 @@
+ 	.space	FXK_MAX_LCPUS * 8
+ fxk_user_rsp_table:
+ 	.space	FXK_MAX_LCPUS * 8
+-fxk_user_rax_table:
+-	.space	FXK_MAX_LCPUS * 8
+ 
+ 	.data
+ 	.balign 8
+@@ -517,26 +515,28 @@
+ 	jmp	*fxk_xnu_lstar(%rip)
+ SYM_CODE_END(fxk_xnu_syscall_entry)
+ 
++/* FXK uses 32-bit syscall numbers. Like XNU's entry above, carry
++ * EAX in R11's unused high half until we have a supervisor stack.
++ * SYSCALL does not change RSP. Never write to a user stack at CPL0.
++ */
+ SYM_CODE_START(fxk_syscall_entry)
++	shlq	$32, %rax
++	orq	%rax, %r11
+ 	swapgs
+-	pushq	%rax
++	lfence
+ 	rdpid	%rax
+ 	andl	$0x3f, %eax
+-	movq	%rsp, fxk_user_rsp_table(,%rax,8)
+-	movq	(%rsp), %rsp
+-	movq	%rsp, fxk_user_rax_table(,%rax,8)
+-	movq	fxk_user_rsp_table(,%rax,8), %rsp
+-	addq	$8, %rsp
+ 	movq	%rsp, fxk_user_rsp_table(,%rax,8)
+ 	shlq	$12, %rax
+ 	movabs	$FXK_PCPU_VA, %rsp
+ 	addq	%rax, %rsp
+ 	mov	FXK_C_FOR_SP0(%rsp), %rsp
+ 	pushq	$__USER_DS
+-	rdpid	%rax
+-	andl	$0x3f, %eax
++	shrq	$12, %rax
+ 	pushq	fxk_user_rsp_table(,%rax,8)
+-	movq	fxk_user_rax_table(,%rax,8), %rax
++	movq	%r11, %rax
++	shrq	$32, %rax
++	movl	%r11d, %r11d
+ 	pushq	%r11
+ 	pushq	$__USER_CS
+ 	pushq	%rcx

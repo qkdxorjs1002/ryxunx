@@ -1,0 +1,128 @@
+--- a/fki-ko/fki_common.c
++++ b/fki-ko/fki_common.c
+@@ -7,6 +7,8 @@
+  * stable, semantic interface of its own, and nothing behind it is
+  * re-exported.
+  */
++#include <linux/dmi.h>
++#include <asm/cpufeature.h>
+ #include "fki.h"
+ #include "fki_internal.h"
+ #include <linux/cpumask.h>
+@@ -551,6 +553,11 @@
+ 	struct net_device *dev;
+ 	int err, cpu;
+ 
++	/* Never load this experimental ABI on the Windows or WSL host. */
++	if (!boot_cpu_has(X86_FEATURE_HYPERVISOR) ||
++	    !dmi_match(DMI_PRODUCT_NAME, "ryxunx-hosted-vm"))
++		return -ENODEV;
++
+ 	for_each_possible_cpu(cpu)
+ 		INIT_CSD(per_cpu_ptr(&fki_kick_csd, cpu), fki_kick_fn, NULL);
+ 	err = fki_arch_init();
+@@ -604,4 +611,4 @@
+ 
+ MODULE_LICENSE("GPL");
+ MODULE_DESCRIPTION("Foreign kernel interface v1");
+-MODULE_IMPORT_NS("DMA_BUF");
++MODULE_IMPORT_NS(DMA_BUF);
+--- a/fki-ko/fki_hostcall.c
++++ b/fki-ko/fki_hostcall.c
+@@ -15,6 +15,7 @@
+  * The other way round, XNU_HOSTCALL_FOREIGN gives the service a dma-buf of the foreign kernel's own pages, for the GPU
+  * driver to import (fki_foreign.c); XNU_HOSTCALL_FOREIGN_HELD says whether Linux still holds them.
+  */
++#include <linux/io.h>
+ #include "fki.h"
+ #include "fki_internal.h"
+ #include <linux/fs.h>
+--- a/fki-ko/fki_x86_64.c
++++ b/fki-ko/fki_x86_64.c
+@@ -141,7 +141,8 @@
+ 	p_cma_alloc = fki_lookup("cma_alloc");
+ 	p_cma_release = fki_lookup("cma_release");
+ 	p_efi_mem_type = fki_lookup("efi_mem_type");
+-	p_top_of_stack = fki_lookup("cpu_current_top_of_stack");
++	/* 6.12 exports the per-CPU aggregate and its layout. */
++	p_top_of_stack = (unsigned long)&pcpu_hot.top_of_stack;
+ 	return p_set_memory_x && p_set_memory_nx ? 0 : -ENOENT;
+ }
+ 
+--- a/x86/xnu86/xnu86_main.c
++++ b/x86/xnu86/xnu86_main.c
+@@ -433,9 +433,7 @@
+ 	}
+ 	return s[36] == 0;
+ }
+-static unsigned int csr = 0x67;
+-module_param(csr, uint, 0444);
+-MODULE_PARM_DESC(csr, "System Integrity Protection's csr-active-config, as a booter passes it (default 0x67: off, as csrutil disable)");
++static unsigned int csr;
+ 
+ static struct xnulinux_x86_host host;
+ /*
+@@ -1229,11 +1227,11 @@
+ 	    (apic->read(APIC_LVTT) & (APIC_LVT_TIMER_TSCDEADLINE | APIC_LVT_MASKED)) != APIC_LVT_TIMER_TSCDEADLINE)
+ 		return;
+ 	tsc_dl_checks++;
+-	rdmsrq_safe(MSR_IA32_TSC_DEADLINE, &cur);
++	rdmsrl_safe(MSR_IA32_TSC_DEADLINE, &cur);
+ 	if (cur && cur <= deadline + tsc_khz / 10)
+ 		return;
+ 	tsc_dl_forced++;
+-	wrmsrq(MSR_IA32_TSC_DEADLINE, deadline);
++	wrmsrl(MSR_IA32_TSC_DEADLINE, deadline);
+ }
+ 
+ static void xnu86_arm_timer(struct fxk_cpu *c, u64 deadline)
+@@ -1357,7 +1355,7 @@
+ 	apic_lvtt_seen = lvtt;
+ 	apic_ppr_seen |= ppr;
+ 	if (this_cpu_has(X86_FEATURE_TSC_DEADLINE_TIMER))
+-		rdmsrq_safe(MSR_IA32_TSC_DEADLINE, &dl);
++		rdmsrl_safe(MSR_IA32_TSC_DEADLINE, &dl);
+ 	ts.apic_isr += !!isr_any;
+ 	/*
+ 	 * A vector in service here is stuck: between interrupts, in an upcall from XNU, Linux is in no handler. One that
+@@ -2249,7 +2247,7 @@
+ 		if (!smp_call_function_single_async(v->lcpu, &v->kick_csd))
+ 			kicks++;
+ 	}
+-	hrtimer_forward_now(t, us_to_ktime(kick_us));
++	hrtimer_forward_now(t, ns_to_ktime((u64)kick_us * NSEC_PER_USEC));
+ 	return HRTIMER_RESTART;
+ }
+ 
+@@ -2259,7 +2257,7 @@
+ 	wd_last_progress = xnu86_progress();
+ 	hrtimer_start(&watchdog, ms_to_ktime(1000), HRTIMER_MODE_REL_PINNED_HARD);
+ 	if (kick_us)
+-		hrtimer_start(&kicker, us_to_ktime(kick_us), HRTIMER_MODE_REL_PINNED_HARD);
++		hrtimer_start(&kicker, ns_to_ktime((u64)kick_us * NSEC_PER_USEC), HRTIMER_MODE_REL_PINNED_HARD);
+ }
+ 
+ /* ---- XNU's first CR3 and the world switch around it ---- */
+@@ -2478,7 +2476,8 @@
+ 		vc->in_world = 0;
+ 		vc->idling = 0;
+ 		init_completion(&vc->start_comp);
+-		hrtimer_setup(&vc->timer, xnu86_timer_fn, CLOCK_MONOTONIC, HRTIMER_MODE_ABS_PINNED_HARD);
++		hrtimer_init(&vc->timer, CLOCK_MONOTONIC, HRTIMER_MODE_ABS_PINNED_HARD);
++		vc->timer.function = xnu86_timer_fn;
+ 		vc->kick_work = (struct irq_work)IRQ_WORK_INIT_HARD(xnu86_kick_fn);
+ 		for (j = 0; j < MAX_XNU_CPUS; j++)
+ 			INIT_CSD(&vc->ipi_csd[j], xnu86_ipi_csd_fn, NULL);
+@@ -2977,8 +2976,10 @@
+ 	vcpus[0].c->entry_arg = block.pa + ba_off;
+ 	pr_info("xnu86: kernel at %#llx (slide %#llx), boot args at %#llx, %u MiB, %u CPU(s)\n", block.pa + SZ_1M, slide,
+ 		vcpus[0].c->entry_arg, mb, active_ncpus);
+-	hrtimer_setup(&watchdog, xnu86_watchdog, CLOCK_MONOTONIC, HRTIMER_MODE_REL_PINNED_HARD);
+-	hrtimer_setup(&kicker, xnu86_kicker, CLOCK_MONOTONIC, HRTIMER_MODE_REL_PINNED_HARD);
++	hrtimer_init(&watchdog, CLOCK_MONOTONIC, HRTIMER_MODE_REL_PINNED_HARD);
++	watchdog.function = xnu86_watchdog;
++	hrtimer_init(&kicker, CLOCK_MONOTONIC, HRTIMER_MODE_REL_PINNED_HARD);
++	kicker.function = xnu86_kicker;
+ 	nmi_registered = !register_nmi_handler(NMI_LOCAL, xnu86_nmi, NMI_FLAG_FIRST, "xnu86");
+ 	atomic_set(&aps_ready, 0);
+ 	/* Start AP threads first so they are parked on their CPUs before BSP boots XNU */

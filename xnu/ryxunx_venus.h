@@ -6,6 +6,13 @@
 #include <stdint.h>
 #include "rx_venus.h"
 #include "xnudrm_proto.h"
+/* The Intel protocol names the reserved word 'flags'. Only a MAP
+ * response uses it. The probe never maps an object and requires zero. */
+#ifdef XNUDRM_MAP_CACHED
+#define RX_VENUS_RESERVED flags
+#else
+#define RX_VENUS_RESERVED pad
+#endif
 #ifndef RX_VENUS_CODE
 #define RX_VENUS_CODE
 #endif
@@ -43,7 +50,7 @@ static inline RX_VENUS_CODE int rx_venus_exchange(rx_venus_send send, struct rx_
     h->arg0=nr;
     h->arg1=0;
     h->payload_len=length;
-    h->pad=0;
+    h->RX_VENUS_RESERVED=0;
     unsigned long total=sizeof(*h)+length;
     if (total>sizeof(*request)) return -90;
     ++s->calls;
@@ -51,7 +58,7 @@ static inline RX_VENUS_CODE int rx_venus_exchange(rx_venus_send send, struct rx_
     if (n<0) return n < -4095 ? -5 : (int)n;
     const struct xnudrm_hdr *r=&reply->header;
     if ((unsigned long)n < sizeof(*r) || (unsigned long)n>sizeof(*reply) ||
-        r->magic!=XNUDRM_MAGIC || r->op!=op || r->pad || r->status>0 || r->status< -4095 ||
+        r->magic!=XNUDRM_MAGIC || r->op!=op || r->RX_VENUS_RESERVED || r->status>0 || r->status< -4095 ||
         r->payload_len!=(unsigned long)n-sizeof(*r) ||
         (op!=XNUDRM_OPEN && client!=r->client)) return -71;
     if (r->status<0) return r->status;
@@ -129,4 +136,5 @@ static inline RX_VENUS_CODE int rx_venus_probe(rx_venus_send send, struct rx_ven
     s->error=rc;
     return rc;
 }
+#undef RX_VENUS_RESERVED
 #endif

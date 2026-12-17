@@ -1,0 +1,41 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+# This is the disposable world-switch test. No macOS volumes or credentials.
+set -eu
+export PATH=/bin:/sbin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+exec </dev/console >/dev/console 2>&1
+trap 'echo "RX FAIL hosted CPU validation"; poweroff -f' EXIT
+test "$(cat /sys/class/dmi/id/product_name)" = ryxunx-hosted-vm
+test "$(grep -c ^processor /proc/cpuinfo)" = 24
+grep -q 'AuthenticAMD' /proc/cpuinfo
+echo "RX BOOT hosted-cpu AMD cpus=24"
+echo 'ryxunx   /   AMD CPU handoff   /   testing user mode' >/dev/tty1
+insmod /fki.ko
+insmod /fxk.ko cpus=1,23 seconds=9
+# Run Linux processes on the same two virtual CPUs while the foreign
+# kernel takes interrupts and exercises its own user-mode transitions.
+ticks=0
+while test "$ticks" -lt 100; do
+    taskset 2 /bin/busybox true
+    taskset 800000 /bin/busybox true
+    ticks=$((ticks+1))
+    sleep 0.1
+done
+timeout 15 sh -c 'until test "$(dmesg | grep -c "fxk: cpu.*: done:")" = 2; do sleep .2; done'
+dmesg | awk '
+    /fxk: cpu(1|23): done:/ {
+        sub(/^.*fxk: cpu/,""); gsub(/[:,]/,"")
+        if ($4 < 1 || $7 < 1 || $9 != $7 || $11 < 1 || $NF != 0 || seen[$1]++) bad=1
+        else print "RX PASS hosted CPU=" $1 " worlds=" $4 " user=" $7 " syscalls=" $11 " errors=0"
+    }
+    END {exit (bad || seen[1]!=1 || seen[23]!=1)}'
+rmmod fxk
+rmmod fki
+echo "RX END hosted-cpu OK"
+echo 'ryxunx   /   Both CPUs returned to Linux' >/dev/tty1
+trap - EXIT
+poweroff -f

@@ -4,6 +4,61 @@ from collections import Counter, deque
 import re
 
 RULES = {
+    "hosted.cpu": r"^RX PASS hosted CPU=(?:1|23) worlds=\d+ user=\d+ syscalls=\d+ errors=0$",
+    "hosted.linux": r"^RX BOOT (?:hosted-kernel|hosted-kc|hosted-recovery|tahoe-hosted|tahoe-bridge) AMD cpus=24$",
+    "hosted.overlay": r"^RX VERIFIED isolated writable overlay$",
+    "hosted.media": r"^RX VERIFIED hosted trial metadata unchanged$",
+    "hosted.recovery_media": r"^RX VERIFIED recovery disk metadata unchanged$",
+    "hosted.recovery_tmpfs_error": r"Kext com\.apple\.filesystems\.tmpfs not found for load",
+    "hosted.handoff": r"xnu86: entering XNU cpu0 at ",
+    "hosted.driver": r"^XnuPlatform: hosted by Linux",
+    "hosted.framebuffer": r"^XnuPlatform: XnuAppleIntelFramebuffer is up$",
+    "hosted.panel": r"^RX VERIFIED hosted KMS (?:2560x1600|1600x2560) 14(?:3[5-9]|4[0-4])\d{2} mHz$",
+    "hosted.gpu_transport": r"^RX VERIFIED hosted Venus transport ready$",
+    "hosted.gpu_context": r"^XnuDrm: Venus capabilities verified calls=11 context=4$",
+    "hosted.gpu_error": r"^XnuDrm: Venus negotiation failed ",
+    "hosted.gpu_manager": r"^XnuPlatform: AppleGPUWrangler is up$",
+    "hosted.mirror": r"^RX VERIFIED hosted mirror 1920x1080 samples=32400 orientation=(?:right-up|landscape)$",
+    "hosted.apfs": r"^authenticate_root_hash:\d+: disk\d+s\d+ successfully validated on-disk root hash",
+    "hosted.sandbox": r"^Security policy loaded: Seatbelt sandbox policy \(Sandbox\)",
+    "hosted.sandbox_error": r"sandbox(?: initialization|_init) failed",
+    "hosted.rename_error": r"^RX LOCK unix=488 count=[1-9]\d{0,4} rc=0$",
+    "hosted.fault_error": r"xnu86: XNU cpu\d+ faulted:",
+    "hosted.startup": r"Early boot complete\. Continuing system boot\.",
+    "hosted.power": r"^RX VERIFIED hosted IOPMPowerSource discharge-charge-discharge$",
+    "hosted.hci": r"^RX HCI bound to virtual HCI_CHANNEL_USER$",
+    "hosted.hci_tx": r"^RX HCI controller received first frame$",
+    "hosted.hci_rx": r"^RX HCI sent first controller frame to FKI$",
+    "hosted.ble_peer": r"^RX LINK virtual BLE advertiser ready$",
+    "hosted.hid": r"^XnuHID: keyboard up, pointer up, input ring at ",
+    "hosted.touch": r"^XnuHID: digitizer .*IOHIDInterface > IOHIDEventDriver",
+    "hosted.touch_frame": r"^XnuHID: digitizer contacts=(?:[0-9]|10) result=0$",
+    "hosted.touch_error": r"^XnuHID: digitizer contacts=\d+ result=-?[1-9]",
+    "hosted.wifi": r"^XnuWiFi: Linux's radio: [1-9]\d{0,2} channels, ",
+    "hosted.wifi_scan": r"^XnuWiFi: scan over: [1-9]\d{0,2} networks, 0x0$",
+    "hosted.wifi_join": r"^XnuWiFi: macOS joins a network$",
+    "hosted.wifi_authorized": r"^RX VERIFIED hosted WPA2 peer authorized$",
+    "hosted.wifi_echo": r"^RX VERIFIED hosted WPA2 ARP and ICMP replies=3$",
+    "hosted.hci_report": r"^RX HCI relayed LE advertising report to FKI$",
+    "hosted.ble_att": r"^RX LINK ATT peer connected$",
+    "hosted.ble_read": r"^RX LINK ATT battery read replied$",
+    "hosted.ble_notify": r"^RX LINK ATT battery notification sent$",
+    "hosted.ble_disconnect": r"^RX LINK ATT peer disconnected$",
+    "hosted.absolute_touch": r"^RX VERIFIED absolute touch hosted recovery$",
+    "hosted.touch_selection": r"^RX VERIFIED touch selection hosted recovery$",
+    "hosted.pm_park": r"RX PM parked cpus=(?:1|2|4|8|12|16) io=idle storage=flushed round=[1-9]\d*$",
+    "hosted.pm_abort": r"RX PM rejected parked=\d+ cpus=\d+ error=-\d+$",
+    "hosted.pm_release": r"RX PM released cpus=(?:1|2|4|8|12|16) round=[1-9]\d*$",
+    "hosted.pm_s2idle": r"^RX VERIFIED hosted resume s2idle windowserver=1 power=1$",
+    "hosted.pm_s3": r"^RX VERIFIED hosted resume deep windowserver=1 power=1$",
+    "hosted.recovery_panel": r"^RX VERIFIED language panel hosted recovery$",
+    "hosted.recovery_keys": r"^RX VERIFIED arrow keys hosted recovery$",
+    "hosted.recovery_pointer": r"^RX VERIFIED pointer motion hosted recovery$",
+    "hosted.usb_hotplug": r"^RX VERIFIED USB hotplug hosted recovery$",
+    "hosted.ethernet": r"^XnuEthernet: en0 through the host's xnu0, ",
+    "hosted.ethernet_echo": r"^RX VERIFIED hosted Ethernet ICMP replies=3$",
+    "hosted.ethernet_arp": r"^RX VERIFIED hosted Ethernet ARP response$",
+    "hosted.ethernet_both": r"xnu86: XNU's Ethernet: [1-9]\d* frames out, [1-9]\d* in$",
     "linux.ready": r"^RX PASS uefi nvme xhci tablet keyboard drm",
     "linux.input": r"^RX PASS usb-input=tablet\+keyboard",
     "linux.touch": r"^RX PASS touch=direct-press-release",
@@ -191,6 +246,7 @@ PATTERNS = tuple((name, re.compile(pattern, re.I)) for name, pattern in RULES.it
 FAILURES = {k for k in RULES if k.endswith(("_error", "_timeout", "_exit"))} | {
     "kernel.panic", "cpu.unsupported", "test.failed", "linux.xhci_reinit"}
 NUMBERS = {
+    "hosted_kms_millihz": (r"^RX VERIFIED hosted KMS (?:2560x1600|1600x2560) (\d{6}) mHz$", 500000),
     "gpd_firmware_files": (r"^RX PASS GPD modules=19 firmware=([1-9]\d{0,4}) phase=(?:boot|s2idle|S3)$", 99999),
     "darwin_pe_cpus": (r"^RX PASS linked Darwin=25 .* cpus=(\d{1,3}) portrait=[01]$", 256),
     "darwin_cpu_slots": (r"^RX PASS Darwin machine .* slots=(\d{1,5})\b", 32768),
@@ -224,6 +280,9 @@ def classify(data):
     first_issue = None
     for line_number, original in enumerate(data.split("\n"), 1):
         line = original[:2048].strip()
+        # Strip only a Linux printk timestamp followed by our XNU transport.
+        # Never retain the rest of the line in the diagnostic artifact.
+        line = re.sub(r"^\[\s*\d{1,9}\.\d{1,9}\]\s+xnu:\s*", "", line)
         # The boot monitor can read the same panic from XNU's diagnostic
         # buffer after it has already appeared on the serial port. Only
         # suppress the monitor copy. Two real serial events remain two.
@@ -231,9 +290,12 @@ def classify(data):
             serial_panics.append("".join(c if c.isprintable() else " " for c in line[:300]).strip())
         elif line.startswith("XNU | ") and line[6:].strip() in serial_panics:
             continue
-        if (not FAST.search(line) and not line.startswith(("255 clients:", "more blobs than","FAIL vk","#[EB"))
+        if (not FAST.search(line) and not line.startswith(("255 clients:", "more blobs than","FAIL vk","#[EB",
+                                                       "Xnu", "xnulinux:", "Security policy loaded:", "sandbox",
+                                                       "authenticate_root_hash:"))
+                and "xnu86:" not in line and "Early boot complete." not in line
                 and not re.search(r"PKDownloadError|g_crypto_funcs|corecrypto|imageboot_setup_new|OSInstaller\["
-                                  r"|UpdateBrainService|(?:image4|amfi) interface|DSMOS|startingInNormalOS"
+                                  r"|UpdateBrainService|(?:image4|amfi) interface|DSMOS|startingInNormalOS|Kext com\.apple\."
                                   r"|boot-args =",line,re.I)):
             continue
         if line.startswith(("RX ", "RX_MAC", "xnu-vt")):
@@ -263,3 +325,149 @@ def classify(data):
                     break
     return {"counts": dict(counts), "last_events": list(recent),
             "first_issue": first_issue, "measurements": observations}
+
+
+# Linux's console is the transport for XNU in this lab. Require the
+# timestamp and transport prefix to avoid grafting a stock EFI transcript
+# or a desktop probe onto a partial bridge boot. This is a test oracle,
+# not attestation. No user data, device IDs or paths leave this function.
+_TS = r"^\[\s*\d{1,9}\.\d{1,9}\]\s+"
+_XNU = _TS+r"xnu: "
+_MODE = re.compile(r"^RX BOOT (hosted-kernel|hosted-kc|hosted-recovery|tahoe-hosted|tahoe-bridge) AMD cpus=24$", re.M)
+
+
+def hosted_observations(data, mode):
+    if mode not in ("hosted-kernel","hosted-kc","hosted-recovery","tahoe-hosted","tahoe-bridge"):
+        return {}
+    data = data.replace("\r","")
+    boots = list(_MODE.finditer(data))
+    if len(boots)!=1 or boots[0][1]!=mode or len(re.findall(r"^RX BOOT ", data, re.M))!=1:
+        return {"chain":"unverified", "failure":"session"}
+    system = mode.startswith("tahoe-")
+    chain = [("linux", _TS+r"fki: x86_64 host, caps ")]
+    if mode != "hosted-kernel":
+        chain.append(("collection", _TS+r"xnu86: kernel collection: [1-9]"))
+    chain += [
+        ("handoff", _TS+r"xnu86: entering XNU cpu0 at "),
+        ("darwin", _XNU+r"Darwin Kernel Version 25\.5\.0: .*DEVELOPMENT_X86_64"),
+        ("platform", _XNU+r"xnulinux: platform expert up"),
+        ("paging", _XNU+r"xnulinux: XNU's own page tables loaded"),
+        ("i386_init", _XNU+r"xnulinux: vstart done, on to i386_init"),
+    ]
+    if mode != "hosted-kernel":
+        chain += [("sandbox",_XNU+r"Security policy loaded: Seatbelt sandbox policy"),
+                  ("iokit",_XNU+r"XnuPlatform: hosted by Linux"),
+                  ("bsd",_XNU+r"bsd_init:")]
+    if system:
+        chain += [
+            ("image4",_XNU+r"root_hash_execution_cb:\d+: .*successfully validated the payload and the manifest"),
+            ("root",_XNU+r"BSD root: (disk\d+s\d+),"),
+            ("snapshot",_XNU+r"apfs_vfsop_mount:\d+: {disk} Rooting from snapshot with xid \d+"),
+            ("trusted",_XNU+r"authenticate_root_hash:\d+: {disk} successfully validated on-disk root hash"),
+            # XNU prints bsd_do_post without a final newline on some SMP boots.
+            ("init",_XNU+r".{0,192}load_init_program: attempting to load /sbin/launchd$"),
+            ("launchd",_XNU+r".{0,192}com\.apple\.xpc\.launchd\|.*<Notice>: hello, launchd"),
+            ("sip",_XNU+r".{0,192}com\.apple\.xpc\.launchd\|.*System Integrity Protection is engaged\."),
+            ("startup",_XNU+r".{0,192}(?:com\.apple\.xpc\.launchd\||\[System Event\]).*Early boot complete\. Continuing system boot\."),
+        ]
+    if mode=="hosted-recovery":
+        chain += [
+            ("root",_XNU+r"BSD root: (disk\d+s\d+),"),
+            ("base",_XNU+r".{0,96}{disk} mount-complete volume macOS Base System,"),
+            ("init",_XNU+r".{0,192}load_init_program: attempting to load /sbin/launchd$"),
+            ("launchd",_XNU+r".{0,192}com\.apple\.xpc\.launchd\|.*<Notice>: hello, launchd"),
+            ("recovery",_XNU+r".{0,192}com\.apple\.xpc\.launchd\|.*BaseSystem environment starting\."),
+            ("sip",_XNU+r".{0,192}com\.apple\.xpc\.launchd\|.*System Integrity Protection is engaged\."),
+            ("windowserver",_XNU+r".{0,192}com\.apple\.xpc\.launchd\|.*Successfully spawned WindowServer\["),
+        ]
+    result = {"chain":"entry", "failure":None}
+    pos = boots[0].end()
+    disk = ""
+    for stage, pattern in chain:
+        # On SMP the platform service can publish before Seatbelt prints
+        # its banner. Both must be present in this boot, between i386_init
+        # and the BSD checkpoint. Neither may satisfy the other.
+        if stage=="sandbox":
+            startup = pos
+        begin = startup if stage=="iokit" else pos
+        match = re.compile(pattern.replace("{disk}",disk), re.M).search(data,begin)
+        if not match:
+            result["failure"] = stage
+            break
+        if stage == "root":
+            disk = re.escape(match[1])
+        result["chain"] = stage
+        pos = max(pos,match.end())
+    if system or mode=="hosted-recovery":
+        media = "hosted trial" if system else "recovery disk"
+        result["overlay"] = (data[:boots[0].start()].splitlines().count("RX VERIFIED isolated writable overlay")==1
+                             and data.rstrip().endswith("\nRX VERIFIED "+media+" metadata unchanged"))
+        reports = re.findall(_XNU+r".{0,96}XnuHID: digitizer contacts=(\d+) result=0$",data,re.M)
+        result["touch_sequence"] = (reports[:6]==["0","1","2","2","1","0"] and
+            re.search(_XNU+r"XnuHID: digitizer .*IOHIDInterface > IOHIDEventDriver",data,re.M) is not None and
+            "RX SENT hosted direct two-contact sequence" in data)
+        samples = re.findall(_XNU+r"XnuBattery: (Battery, 75% \(3130/4174 mAh\), discharging|"
+                             r"AC, 76% \(3172/4174 mAh\), charging)$",data,re.M)
+        result["power_sequence"] = ([s.split(",")[0] for s in samples[:3]]==["Battery","AC","Battery"]
+            and "RX VERIFIED hosted IOPMPowerSource discharge-charge-discharge" in data)
+        result["normal"] = bool(re.search(_XNU+r"ACMTRM: .*startingInBaseSystem=NO startingInNormalOS=YES\b",data,re.M))
+        result["windowserver_spawn"] = bool(result["chain"]=="windowserver" or (result["chain"]=="startup" and re.search(
+            _XNU+r".{0,192}com\.apple\.xpc\.launchd\|.*Successfully spawned WindowServer\[",data[pos:],re.M)))
+        result["lan_echo"] = bool(result["overlay"] and re.search(
+            _TS+r"xnu86: XNU's Ethernet: [1-9]\d* frames out, [1-9]\d* in$", data, re.M) and
+            "\nRX VERIFIED hosted Ethernet ARP response\nRX VERIFIED hosted Ethernet ICMP replies=3\n" in data)
+        result["wifi_scan"] = bool(re.search(
+            _XNU+r"XnuWiFi: scan over: [1-9]\d{0,2} networks, 0x0$",data,re.M))
+        result["wifi_echo"] = bool(result["overlay"] and result["wifi_scan"] and
+            re.search(_XNU+r"XnuWiFi: macOS joins a network$",data,re.M) and
+            re.search(_XNU+r"XnuWiFi: the join is over: status 0, reason 0, 0x0$",data,re.M) and
+            "\nRX VERIFIED hosted WPA2 peer authorized\n" in data and
+            "\nRX VERIFIED hosted WPA2 ARP and ICMP replies=3\n" in data)
+        result["hci_advertising"] = bool(result["overlay"] and all(event in data for event in (
+            "\nRX LINK virtual BLE advertiser ready\n","\nRX HCI controller received first frame\n",
+            "\nRX HCI sent first controller frame to FKI\n","\nRX HCI relayed LE advertising report to FKI\n")))
+        peer = re.findall(r"^RX LINK ATT (peer connected|battery read replied|battery notification sent|"
+                          r"peer disconnected)$",data,re.M)
+        result["att_peer"] = bool(result["hci_advertising"] and
+            peer[:4]==["peer connected","battery read replied","battery notification sent","peer disconnected"]
+            and "RX FAIL virtual Battery Service" not in data)
+        if not system:
+            result["recovery_input"] = bool(result["overlay"] and result["windowserver_spawn"] and
+                not result["normal"] and
+                re.search(_XNU+r".{0,192}Language Chooser\[\d+\]: show choice window$",data[pos:],re.M) and
+                "\nRX VERIFIED language panel hosted recovery\nRX VERIFIED arrow keys hosted recovery\n"
+                "RX VERIFIED pointer motion hosted recovery\n" in data[pos:])
+            for kind in ("s2idle","deep"):
+                result["resume_"+kind] = bool(result["recovery_input"] and
+                    _resumed(data[pos:],kind))
+    return result
+
+
+def _resumed(data,kind):
+    """Require both Linux PM success and fresh, interactive macOS evidence."""
+    requests = list(re.finditer(_TS+r"RX PM requested "+kind+"$",data,re.M))
+    if len(requests)!=1:
+        return False
+    segment = re.split(_TS+r"RX PM requested ",data[requests[0].end():],maxsplit=1,flags=re.M)[0]
+    park = re.search(_TS+r"RX PM parked cpus=(1|2|4|8|12|16) io=idle storage=flushed round=([1-9]\d*)$",
+                     segment,re.M)
+    if not park:
+        return False
+    wake = segment[park.end():]
+    clocks = list(re.finditer(_TS+rf"RX PM clock restored round={park[2]}$",wake,re.M))
+    if len(clocks)!=1:
+        return False
+    samples = re.findall(_TS+r"RX PM clock cpu=(\d{1,2}) tsc_ms=-?\d+ boottime_ms=\d+$",
+                         wake[:clocks[0].start()],re.M)
+    if sorted(map(int,samples))!=list(range(int(park[1]))):
+        return False
+    rest = wake[clocks[0].end():]
+    for next_step in (_TS+rf"RX PM released cpus={park[1]} round={park[2]}$",
+                      _TS+rf"RX PM resumed {kind} count=1 devices=present$",
+                      _XNU+r"XnuBattery: AC, 76%",_XNU+r"XnuBattery: Battery, 75%"):
+        marker=re.search(next_step,rest,re.M)
+        if not marker:
+            return False
+        rest=rest[marker.end():]
+    return (f"\nRX PM sent wake {kind}\nRX VERIFIED hosted resume {kind} windowserver=1 power=1\n"
+            in data and not re.search(r"panic\(cpu|RX FAIL|XNU cpu\d+ faulted",data))

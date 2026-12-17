@@ -1,0 +1,104 @@
+--- a/XnuHID.cpp
++++ b/XnuHID.cpp
+@@ -22,4 +22,5 @@
+ #include <IOKit/hid/IOHIDKeys.h>
+ #include <kern/clock.h>
++#include "digitizer.h"
+ 
+ namespace {
+@@ -107,5 +108,5 @@
+ 	OSNumber *newLocationIDNumber() const override { return OSNumber::withNumber(0x58484944 + fProductID, 32); }
+ 	IOReturn setReport(IOMemoryDescriptor *, IOHIDReportType, IOOptionBits) override { return kIOReturnSuccess; }
+-	void deliver(const uint8_t *bytes, size_t length);
++	IOReturn deliver(const uint8_t *bytes, size_t length);
+ };
+ 
+@@ -124,5 +125,5 @@
+ 	fProduct = product;
+ 	fProductID = productID;
+-	fReport = IOBufferMemoryDescriptor::withCapacity(kSlot, kIODirectionOutIn);
++	fReport = IOBufferMemoryDescriptor::withCapacity(descriptor == rx_touch_descriptor ? RX_REPORT_SIZE : kSlot, kIODirectionOutIn);
+ 	setProperty(kIOHIDBuiltInKey, kOSBooleanTrue);
+ 	/*
+@@ -153,10 +154,13 @@
+ }
+ 
+-void
++IOReturn
+ XnuHIDDevice::deliver(const uint8_t *bytes, size_t length)
+ {
++	if (length > fReport->getCapacity())
++		return kIOReturnBadArgument;
+ 	fReport->setLength(length);
+-	fReport->writeBytes(0, bytes, length);
+-	handleReport(fReport, kIOHIDReportTypeInput, 0);
++	if (fReport->writeBytes(0, bytes, length) != length)
++		return kIOReturnUnderrun;
++	return handleReport(fReport, kIOHIDReportTypeInput, 0);
+ }
+ 
+@@ -344,5 +348,7 @@
+ 	uint32_t fSlots = 0;
+ 	IOTimerEventSource *fTimer = nullptr;
+-	XnuHIDDevice *fDevices[3] = {};             // the keyboard, the pointer, the brightness keys
++	XnuHIDDevice *fDevices[4] = {}; // keyboard, pointer, consumer controls, direct touch
++	rx_touch_decoder fDigitizer = {};
++	uint32_t fTouchLogged = 0;
+ 	XnuTouchpad *fTouchpad = nullptr;
+ 	uint64_t fStartNs = 0, fLastEventNs = 0;
+@@ -398,11 +404,13 @@
+ 		uint32_t usage;
+ 		const char *name;
+-	} kinds[3] = {
++	} kinds[] = {
+ 		{ kKeyboardDescriptor, sizeof(kKeyboardDescriptor), kHIDUsage_GD_Keyboard, "xnulinux Keyboard" },
+ 		{ kPointerDescriptor, sizeof(kPointerDescriptor), kHIDUsage_GD_Mouse, "xnulinux Pointer" },
+ 		{ kConsumerDescriptor, sizeof(kConsumerDescriptor), kHIDPage_Consumer << 16 | kHIDUsage_Csmr_ConsumerControl,
+ 		  "xnulinux Keys" },
++		{ rx_touch_descriptor, sizeof(rx_touch_descriptor), (0x0du << 16) | 4u, "ryxunx Touchscreen" },
+ 	};
+-	for (int i = 0; i < 3; i++) {
++	static_assert(sizeof(kinds)/sizeof(kinds[0]) == sizeof(fDevices)/sizeof(fDevices[0]), "HID devices");
++	for (unsigned i = 0; i < sizeof(kinds)/sizeof(kinds[0]); i++) {
+ 		XnuHIDDevice *dev = new XnuHIDDevice;
+ 		if (dev == nullptr || !dev->initWith(kinds[i].d, kinds[i].n, kinds[i].usage, kinds[i].name, (uint32_t)i + 1) ||
+@@ -458,4 +466,21 @@
+ 		tail++;
+ 		__atomic_store_n(&w[kRingTail / 4], tail, __ATOMIC_RELEASE);
++		if (e[0] == RX_TOUCH_TYPE) {
++			if (self->fDevices[3] && rx_decode_touch(&self->fDigitizer, e) == 1) {
++				rx_touch_frame transition, contact;
++				IOReturn status = kIOReturnSuccess;
++				if (rx_touch_phases(&self->fDigitizer, &transition, &contact))
++					status = self->fDevices[3]->deliver(transition.bytes, RX_REPORT_SIZE);
++				IOReturn finalStatus = self->fDevices[3]->deliver(contact.bytes, RX_REPORT_SIZE);
++				if (status == kIOReturnSuccess)
++					status = finalStatus;
++				if (self->fTouchLogged < 8) {
++					++self->fTouchLogged;
++					IOLog("XnuHID: digitizer contacts=%u result=%d\n",
++					      (unsigned)contact.bytes[RX_REPORT_SIZE-1], (int)status);
++				}
++			}
++			continue;
++		}
+ 		if (e[0] == 2) {
+ 			if (native && e[1] == sizeof(TouchSlot)) {
+@@ -522,8 +547,8 @@
+ 		if (OSIterator *it = dev->getChildIterator(gIOServicePlane)) {
+ 			while (IORegistryEntry *child = OSDynamicCast(IORegistryEntry, it->getNextObject())) {
+-				n += snprintf(line + n, n < sizeof(line) ? sizeof(line) - n : 0, " %s", child->getMetaClass()->getClassName());
++				if (n < sizeof(line)) n += snprintf(line + n, sizeof(line) - n, " %s", child->getMetaClass()->getClassName());
+ 				if (OSIterator *it2 = child->getChildIterator(gIOServicePlane)) {
+ 					while (IORegistryEntry *gc = OSDynamicCast(IORegistryEntry, it2->getNextObject())) {
+-						n += snprintf(line + n, n < sizeof(line) ? sizeof(line) - n : 0, " > %s",
++						if (n < sizeof(line)) n += snprintf(line + n, sizeof(line) - n, " > %s",
+ 						    gc->getMetaClass()->getClassName());
+ 					}
+@@ -533,5 +558,5 @@
+ 			it->release();
+ 		}
+-		IOLog("XnuHID: %s (0x%llx):%s\n", dev == fDevices[0] ? "keyboard" : dev == fDevices[1] ? "pointer" : "keys", dev->getRegistryEntryID(),
++		IOLog("XnuHID: %s (0x%llx):%s\n", dev == fDevices[0] ? "keyboard" : dev == fDevices[1] ? "pointer" : dev == fDevices[2] ? "keys" : "digitizer", dev->getRegistryEntryID(),
+ 		    line[0] ? line : " no driver");
+ 	}

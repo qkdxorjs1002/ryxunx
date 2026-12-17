@@ -1,0 +1,53 @@
+--- a/x86/xnu86/xnu86_main.c
++++ b/x86/xnu86/xnu86_main.c
+@@ -135,10 +135,14 @@
+ 
+ /*
+- * With boot-uuid in /chosen, IOFindBSDRoot roots by it and waits for APFS's boot-uuid-media, which needs the volume
+- * group tree a booter's Mac has set up; root-matching comes before it: root= names the root by its BSD name, as rd=.
++ * Identify the concrete System volume on the Linux-backed whole disk.
++ * Keep the APFS volume group in boot-uuid for libignition. A BSD index
++ * depends on enumeration order and the group is not the System UUID.
+  */
+ static char *root = "";
+-module_param(root, charp, 0444);
+-MODULE_PARM_DESC(root, "/chosen root-matching by BSD name (e.g. disk1s4), ahead of boot-uuid");
++module_param(root, charp, 0400);
++MODULE_PARM_DESC(root, "UUID of the verified APFS System volume");
++static bool recovery;
++module_param(recovery, bool, 0400);
++MODULE_PARM_DESC(recovery, "Boot the isolated single-volume BaseSystem");
+ 
+ /*
+@@ -1757,8 +1761,9 @@
+ 		const char *pre = *preboot_uuid ? preboot_uuid : boot_uuid;
+ 
+-		char rm[160];
+-
+-		snprintf(rm, sizeof(rm), "<dict><key>IOProviderClass</key><string>IOService</string>"
+-			 "<key>BSD Name</key><string>%s</string></dict>", root);
++		char rm[256];
++
++		snprintf(rm, sizeof(rm), "<dict><key>IOProviderClass</key><string>IOMedia</string>"
++			 "<key>IOPropertyMatch</key><dict><key>UUID</key>"
++			 "<string>%s</string></dict></dict>", root);
+ 		p = dt_node(p, 7 + !!*boot_uuid + !!*pre + !!*root + !!*root_snapshot,
+ 			    img4.set + !!files_size + !!*gpu_model + !!*gpu_dgpu_model + 1);
+@@ -2746,6 +2751,15 @@
+ 	if (!(caps & FKI_CAP_X86_64))
+ 		return -ENODEV;
+-	if (strlen(root) > 32 || strpbrk(root, "<>&")) {
+-		pr_err("xnu86: root= takes a BSD name, such as disk1s4\n");
++	/* The single-volume BaseSystem has no installed Preboot group. */
++	if (recovery && (!disk || *boot_uuid || *preboot_uuid || *root_snapshot ||
++			 *arv_root_hash || *arv_manifest))
++		return -EINVAL;
++	if (disk && !uuid_ok(root))
++		return -EINVAL;
++	if (disk && !recovery && (!uuid_ok(boot_uuid) || !*root_snapshot ||
++		     !*arv_root_hash || !*arv_manifest ||
++		     !uuid_ok(preboot_uuid) || strcmp(boot_uuid, preboot_uuid) ||
++		     !strcasecmp(boot_uuid, root))) {
++		pr_err("xnu86: invalid System and Preboot identities\n");
+ 		return -EINVAL;
+ 	}

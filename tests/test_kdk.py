@@ -160,6 +160,17 @@ class KDKTests(unittest.TestCase):
         info.parent.mkdir(parents=True)
         (self.tmp/"System/Library/Extensions").mkdir()
         info.write_bytes(plistlib.dumps({"ProductVersion":"26.5","ProductBuildVersion":"25F100"}))
+        with self.assertRaisesRegex(ValueError, "launchd"):
+            kdk.check_volume(self.tmp, "25F100")
+        init = self.tmp/"sbin/launchd"
+        init.parent.mkdir()
+        for invalid in (macho(1), macho(arch=0x100000c)):
+            init.write_bytes(invalid)
+            with self.assertRaises(ValueError):
+                kdk.check_volume(self.tmp, "25F100")
+        init.write_bytes(macho())
+        with self.assertRaisesRegex(ValueError, "KDK"):
+            kdk.check_volume(self.kit, "25F100")
         kdk.check_volume(self.tmp, "25F100")
         with self.assertRaises(ValueError):
             kdk.check_volume(self.tmp, "25G429")

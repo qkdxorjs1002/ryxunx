@@ -53,7 +53,8 @@ def main():
                                               "installer","installer-check","attach-installer","development",
                                               "gpu-build","gpu","gpu-map","gpu-air","gpu-air-build","gpu-drm",
                                               "tahoe","tahoe-save","tahoe-fork","tahoe-status",
-                                              "tahoe-msu","tahoe-start","tahoe-verify"),default="linux")
+                                              "tahoe-msu","tahoe-start","tahoe-verify","hosted-cpu",
+                                              "hosted-kernel","hosted-kc","hosted-recovery","tahoe-hosted"),default="linux")
     cli.add_argument("--native-cpu",action="store_true",
                      help="run the disposable installed-system test on the host CPU profile")
     cli.add_argument("--checkpoint", help="name printed by tahoe-save")
@@ -61,10 +62,22 @@ def main():
     cli.add_argument("--cpu-percent",type=int,default=0,help="Shared VM quota, 100 = one logical CPU. Default 0 skips the quota.")
     cli.add_argument("--kc-data",action="store_true",help="also read the local Intel KC as non-executable data")
     cli.add_argument("--mirror",action="store_true",help="verify a second KMS output at 1920x1080")
+    cli.add_argument("--right-up",action="store_true",help="use the physical 1600x2560 panel orientation in the hosted VM")
     cli.add_argument("--drivers",action="store_true",help="test GPD Linux modules and privately cached Debian firmware in the VM")
     cli.add_argument("--open-xnu",nargs=2,metavar=("RUN_ID","SHA256"),
                      help="bind a locally decrypted open XNU test build to this VM")
     cli.add_argument("--local-xnu", metavar="SHA256", help="test a local development kernel built on your Mac")
+    cli.add_argument("--collection", metavar="SHA256", help="private hosted x86 BootKC digest")
+    cli.add_argument("--vcpus", type=int, choices=(1,2,4,8,12,16), help="CPUs assigned to hosted XNU inside the 24-vCPU guest")
+    cli.add_argument("--observe-seconds", type=int, choices=(180,600,1200),
+                     help="XNU observation time for a disposable system or recovery test")
+    cli.add_argument("--sleep-test",choices=("s2idle","deep","both"),
+                     help="test ACPI sleep and macOS input after wake in the recovery guest")
+    cli.add_argument("--frameworks",action="store_true",
+                     help="offer the local Intel API probe on the isolated recovery link")
+    cli.add_argument("--uart-profile",action="store_true",
+                     help="compare upstream's Intel notebook UART transport in recovery")
+    cli.add_argument("--venus",action="store_true",help="connect the hosted guest to the local Radeon 890M via Venus")
     cli.add_argument("--metallib",metavar="SHA256",help="use the privately compiled ryxunx.metal library")
     cli.add_argument("--tcg",action="store_true",help="use QEMU CPU emulation instead of KVM")
     args=cli.parse_args()
@@ -75,10 +88,12 @@ def main():
         cli.error("--checkpoint is for tahoe-fork")
     if args.native_cpu and args.mode!="tahoe-verify":
         cli.error("--native-cpu is only for the disposable installed-system test")
-    if args.trial is not None and (args.mode not in ("tahoe-msu","tahoe-start","tahoe-save","tahoe-fork","tahoe-status","tahoe-verify")
+    if args.trial is not None and (args.mode not in ("tahoe-msu","tahoe-start","tahoe-save","tahoe-fork","tahoe-status","tahoe-verify","tahoe-hosted")
                                    or not re.fullmatch(r"trial\.[a-z0-9_]{8}", args.trial)):
         cli.error("--trial requires a private trial name and a Tahoe disk or startup mode")
-    if args.mirror and args.mode not in ("linux","portrait","check","gpu-air"):
+    if args.right_up and args.mode not in ("tahoe-hosted","hosted-recovery"):
+        cli.error("--right-up requires a Linux-hosted macOS guest")
+    if args.mirror and args.mode not in ("linux","portrait","check","gpu-air","tahoe-hosted","hosted-recovery"):
         cli.error("a second scanout requires a Linux/FKI VM test")
     if args.drivers and args.mode not in ("linux","portrait","check","gpu-air"):
         cli.error("the GPD devices profile requires a Linux/FKI VM test")
@@ -87,7 +102,7 @@ def main():
             or not re.fullmatch("[a-f0-9]{64}",args.open_xnu[1])):
         cli.error("--open-xnu needs a run number and SHA-256 in a KVM Linux or development test")
     if args.local_xnu is not None and (args.open_xnu or args.tcg or args.kc_data or
-            args.mode not in ("linux","portrait","check","development","gpu-air","gpu-drm") or
+            args.mode not in ("linux","portrait","check","development","gpu-air","gpu-drm","hosted-kernel") or
             not re.fullmatch("[a-f0-9]{64}",args.local_xnu)):
         cli.error("--local-xnu needs a single local SHA-256 in a KVM Linux or development test")
     if args.mode in ("development","gpu-drm") and not (args.open_xnu or args.local_xnu):
@@ -101,6 +116,29 @@ def main():
         cli.error("GPU tests use KVM and do not accept a kernel collection")
     if args.mode=="setup" and (args.tcg or args.kc_data):
         cli.error("setup takes no VM options")
+    if args.mode=="hosted-cpu" and (args.tcg or args.kc_data):
+        cli.error("hosted-cpu requires KVM and takes no system images")
+    if args.mode=="hosted-kernel" and not args.local_xnu:
+        cli.error("hosted-kernel needs --local-xnu and a hosted build")
+    if args.mode=="tahoe-hosted" and not args.trial:
+        cli.error("tahoe-hosted needs an installed trial")
+    if args.vcpus and args.mode not in ("hosted-kc", "tahoe-hosted","hosted-recovery"):
+        cli.error("--vcpus requires a Linux-hosted collection")
+    if args.observe_seconds and args.mode not in ("tahoe-hosted","hosted-recovery"):
+        cli.error("--observe-seconds requires a disposable hosted macOS guest")
+    if args.sleep_test and args.mode!="hosted-recovery":
+        cli.error("--sleep-test is restricted to the isolated recovery image")
+    if args.frameworks and args.mode!="hosted-recovery":
+        cli.error("--frameworks is restricted to the isolated recovery image")
+    if args.uart_profile and args.mode!="hosted-recovery":
+        cli.error("--uart-profile is restricted to the isolated recovery image")
+    if args.venus and args.mode not in ("tahoe-hosted","hosted-recovery"):
+        cli.error("--venus requires a Linux-hosted macOS guest")
+    if args.mode in ("hosted-kc","tahoe-hosted","hosted-recovery"):
+        if args.tcg or args.kc_data or not re.fullmatch("[a-f0-9]{64}", args.collection or ""):
+            cli.error("hosted BootKC requires KVM and --collection with one private digest")
+    elif args.collection is not None:
+        cli.error("--collection requires a Linux-hosted collection boot")
     if args.mode in ("tahoe","tahoe-msu","tahoe-start","tahoe-verify") and (args.tcg or args.kc_data):
         cli.error("Tahoe uses the private Intel images under KVM")
     if args.mode in ("tahoe-save","tahoe-fork","tahoe-status") and (args.tcg or args.kc_data or args.cpu_percent):
@@ -130,24 +168,42 @@ def main():
             drop=["/usr/bin/setpriv","--reuid="+uid,"--regid="+gid,"--clear-groups",
                   "--no-new-privs","--reset-env"]
             command=limited(drop,args.cpu_percent)
-        if args.mirror or args.drivers or args.trial or args.checkpoint or args.metallib or args.mode=="tahoe-verify":
+        if args.mirror or args.drivers or args.trial or args.checkpoint or args.metallib or args.mode=="tahoe-verify" or args.collection:
             command+=["/usr/bin/env"]
+            if args.collection:
+                command+=["RX_VCPUS="+str(args.vcpus or 1)]
+            if args.observe_seconds:
+                command+=["RX_OBSERVE_SECONDS="+str(args.observe_seconds)]
+            if args.sleep_test:
+                command+=["RX_SLEEP_TEST="+args.sleep_test]
+            if args.frameworks:
+                command+=["RX_FRAMEWORK_TEST=1"]
+            if args.uart_profile:
+                command+=["RX_UART_PROFILE=1"]
             if args.metallib:
                 command+=["RX_MSL_SHA="+args.metallib]
             if args.mode=="tahoe-verify":
                 command+=["RX_NATIVE_CPU="+str(int(args.native_cpu))]
             if args.trial:
                 command+=["RX_TRIAL="+args.trial]
+            if args.venus:
+                command+=["RX_HOSTED_VENUS=1"]
             if args.checkpoint:
                 command+=["RX_CHECKPOINT="+args.checkpoint]
             if args.mirror:
                 command+=["RX_MIRROR=1"]
+            if args.right_up:
+                command+=["RX_RIGHT_UP=1"]
             if args.drivers:
                 command+=["RX_DRIVERS=1"]
         source="local" if args.local_xnu else "open" if args.open_xnu else "kc" if args.kc_data else "fixture"
+        if args.collection:
+            source="hosted"
         command+=["/bin/bash","tools/wsl-lab.sh",args.mode,"tcg" if args.tcg else "kvm",source]
         if args.local_xnu:
             command.append(args.local_xnu)
+        if args.collection:
+            command.append(args.collection)
         if args.open_xnu:
             command+=args.open_xnu
         return subprocess.run(command,cwd=ROOT).returncode

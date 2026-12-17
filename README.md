@@ -5,14 +5,15 @@ x86_64로 옮기는 실험 프로젝트입니다. Linux가 하드웨어를 관�
 메모리·시간·저장장치·네트워크·화면을 사용하는 구조를 따릅니다.
 기준 소스는 [Tahoe용 공개 XNU 12377.121.6](https://github.com/apple-oss-distributions/xnu/tree/xnu-12377.121.6)입니다.
 
-**현재는 VM 전용입니다.** Linux에서 공개 XNU의 초기 플랫폼, 물리 페이지 할당,
-CPU별 상태와 장치 호출까지 검증했습니다.
-Linux 위에서 설치된 Tahoe 데스크톱의 반복 부팅과 실제 장치 검증은 남아 있습니다.
+**현재는 VM 전용입니다.** 이 PC의 AMD 호스트에서 Linux와 x86_64 XNU가
+설치본의 APFS 루트를 검증하고 일반 macOS의 launchd 초기 부팅까지 진행합니다.
+설치본은 `Waiting for DSMOS...`에 머물러 로그인과 데스크톱을 확인하지 못했습니다.
+같은 커널과 별도 25G429 복구 볼륨으로 WindowServer와 터미널을 실행했습니다.
 이 저장소에는 실기 설치 도구, Apple 시스템 이미지, SDK, KDK, 서명 키가 없습니다.
 
 ## 시작하기
 
-[Windows·WSL 시험 안내](docs/windows.ko.md) · [Mac 빌드와 KDK](docs/mac.ko.md) ·
+[Linux·XNU 통합 부팅](docs/hosted.ko.md) · [Windows·WSL 시험 안내](docs/windows.ko.md) · [Mac 빌드와 KDK](docs/mac.ko.md) ·
 [진단 ZIP 수집](docs/diagnostics.ko.md) · [대상 하드웨어](profiles/g1628-04.json)
 
 Windows의 WSL2 Debian 13, WSLg와 KVM을 사용하는 환경에서 아래 명령을 실행합니다.
@@ -36,14 +37,14 @@ Metal의 기본 동작을 확인할 수 있습니다. 별도 개발 도구가 �
 
 | 영역 | 실제로 확인한 동작 | 남은 검증 |
 |---|---|---|
-| Linux와 XNU | 별도 페이지 테이블에서 Darwin 25 PE, SecureDT, 콘솔, CPU·시계와 64MiB 부팅 메모리 초기화, 24개 CPU별 GS 전환, XNU의 커널 스택 전환과 예외·NMI 복귀 | Mach 실행 큐, BSD, 루트 볼륨, launchd까지 통합 |
-| 저장장치 | Darwin에서 Linux에 NVMe 크기·읽기·동기화 요청, 기본·백업 GPT 검사, Intel XnuDisk 오브젝트 빌드 | macOS의 IOStorageFamily 연결 및 APFS 루트 마운트 |
-| AMD 부팅 | 별도 VM에서 AMD 1Ah, 12코어·24스레드와 APIC 주소 32개, AVX-512 문맥 2,432바이트, 공개 공급자 등록과 커널 스레드 20개 | IOKit의 플랫폼 드라이버와 CPU 구동, Apple 확장을 포함한 일치하는 개발용 커널 모음 |
-| 실제 macOS | 독립 Intel VM에서 복구 시스템의 WindowServer, 디스크 유틸리티, 설치와 복원, 템플릿 이관 후 설치된 26.7.4의 일반 부팅 진입 | DSMOS 대기 해소, 로그인·데스크톱·앱, 반복 재부팅과 장시간 안정성 |
-| 네트워크 | 절전 복귀 후 실제 Darwin 송수신 함수를 통과한 가상 이더넷·WPA2 양방향 통신, FKI 채널 1을 통한 두 가상 BLE 컨트롤러의 GATT 읽기와 오류 복구 | macOS IP 스택, AX210, RTL8125, Bluetooth 서비스 연동 |
-| 전원 | 작동 중 충전기 연결·분리, 가상 배터리 75%와 76%의 환산 용량·전류를 Darwin에서 대조, s2idle·S3 복귀 후 동일한 PE 세션과 디스크 재확인 | 실제 배터리와 대기 소비 전력, macOS 전원 서비스 |
-| 그래픽 | Apple 컴파일러로 만든 자체 MSL을 변환해 XNU/FKI를 통해 Venus 명령을 제출하고 Radeon 890M에서 4,096,000개 계산값과 BGRA 픽셀 대조. 별도 원격 렌더링 경로에서 두 화면 출력 | macOS Metal 앱과 WindowServer에서 Radeon까지의 전체 경로, Venus의 WSL 공유 메모리 |
-| 화면·입력 | 두 방향의 2560×1600 논리 화면, 144Hz 가상 모드, 1920×1080 두 번째 출력, USB와 가상 터치 입력 | 실제 HDMI, HSX0324 패널, NVTK0603 터치, USB 절전 유지 |
+| Linux와 XNU | Q35의 12코어·24스레드에서 호스트 장치 서비스와 4·8 CPU XNU 실행, CPU별 GS·예외·NMI·사용자 모드 전환 | 설치본의 장시간 사용과 재부팅 |
+| 저장장치 | NVMe → FKI → XnuDisk → IOStorageFamily → APFS System 볼륨과 서명 스냅샷, Image4와 루트 해시 검사 | 설치본의 반복 쓰기 및 복구 시험 |
+| AMD 부팅 | 별도 M4 Pro에서 Intel용 XNU 및 10개 장치 확장 빌드, 25G429 KDK를 사용한 65개 이미지 링크, AMD에서 BSD와 SIP 확인 | 물리 펌웨어·장치의 실제 상태 |
+| 실제 macOS | 설치본의 초기 부팅과 별도 복구판의 언어 선택, 복구 유틸리티, 터미널 | DSMOS, 로그인·Finder·Dock과 앱 실행 |
+| 네트워크 | 복구판에서 유선과 WPA2 가상망으로 각각 DHCP·양방향 ICMP, BLTH 포트에서 가상 BLE 연결·GATT 배터리 읽기와 알림·해제 | 재접속 안정성, CoreBluetooth 앱, AX210·RTL8125 |
+| 전원 | 복구판의 pmset에서 75% 방전·76% 충전·75% 방전, 8 CPU에서 s2idle과 S3 연속 복귀 후 입력·배터리·미러 화면 | Apple 메뉴의 잠자기, 실제 대기 소비 전력 |
+| 그래픽 | XNU 경로의 Venus 컨텍스트, 별도 셰이더 시험에서 Radeon 890M의 4,096,000개 계산값과 BGRA 픽셀 대조 | macOS Metal 앱과 WindowServer에서 Radeon까지의 전체 경로 |
+| 화면·입력 | 두 방향의 2560×1600 논리 화면과 144 Hz 가상 모드, 1920×1080 미러, 복구 화면에서 USB 키보드, 마우스 연결·분리, 한 손가락으로 항목 선택 | 실제 HDMI, HSX0324 패널, NVTK0603 터치와 USB |
 
 최종 목표는 전원을 켜면 Linux가 내부에서 장치를 준비하고 XNU가 설치된 macOS를 시작해
 로그인 화면과 데스크톱을 처음으로 보여 주는 것입니다. Linux 로그인이나 수동 실행 과정 없이
@@ -64,12 +65,13 @@ Metal의 기본 동작을 확인할 수 있습니다. 별도 개발 도구가 �
   해당 ARM 소스에서는 Intel용 SMC 구현을 찾지 못했습니다. 별도 Intel VM에서
   `Waiting for DSMOS...`와 SMC 응답 거부가 관찰됐습니다. 이 단계와 커널의
   corecrypto 등록은 별개입니다.
-- M4 Pro에서 KDK 26.5 25F71과 26.5 SDK로 빌드한 Intel 공개 커널도
-  Linux VM에서 시험했습니다. Apple의 인증된 개발용 커널 모음은 아직 생성하지 못했습니다.
+- M4 Pro에서 26.5 헤더와 SDK로 x86_64 XNU를 빌드하고, Apple 서명을 확인한
+  25G429 KDK에서 필요한 확장을 링크했습니다. 결과는 FKI용 로컬 모음입니다.
+  Apple의 공식 EFI용으로 인증된 커널 모음으로 사용할 수 없습니다.
 - 설치본 26.7.4(25G429)는 Darwin 25.6.0, `xnu-12377.161.15.702.20~3/RELEASE_X86_64`입니다.
   [Apple 공개 소스](https://github.com/apple-oss-distributions/xnu/tags)에서 확인한
-  `xnu-12377.121.6`과 버전이 다릅니다. KDK는 개발용 커널과 기호를 제공하며
-  이식에 필요한 해당 버전의 전체 XNU 소스는 별도로 확보해야 합니다.
+  `xnu-12377.121.6`과 버전이 다릅니다. 현재 포트는 26.5 소스를 사용하고
+  25G429에 맞게 파일 교환의 MAC 정책 콜백을 이식했습니다.
 - 설치된 26.7.4를 기존 디스크에 기록하지 않는 임시 VM에서 240초 동안 관찰했습니다.
   AMD 24 vCPU에서는 EFI 인계 후 Darwin 배너가 나타나지 않았습니다.
   Intel 4 vCPU에서는 APFS 루트와 launchd가 확인된 뒤 DSMOS 등록 대기에서 멈췄습니다.

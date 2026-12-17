@@ -1,0 +1,152 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Bring-up VM only. No interactive session and no physical host device.
+set -eu
+export PATH=/bin:/sbin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+exec </dev/console >/dev/console 2>&1
+cleanup_display() {
+    if test -n "${screen:-}"; then
+        kill "$screen" 2>/dev/null || :
+        wait "$screen" || :
+    fi
+    if test -n "${drm_pid:-}"; then
+        kill "$drm_pid" 2>/dev/null || :
+        wait "$drm_pid" || :
+        if grep -Eq '^open: client [1-9]' /run/render-log; then
+            echo 'RX VERIFIED hosted XNU opened a DRM client' >/dev/ttyS1
+        fi
+    fi
+    # Tear down connectors before the PCI reset. Q35 otherwise resets
+    # the virtqueues under the fbcon shutdown worker.
+    if grep -q '^virtio_gpu ' /proc/modules; then
+        for con in /sys/class/vtconsole/vtcon*; do
+            if grep -qi 'frame buffer' "$con/name"; then echo 0 >"$con/bind"; fi
+        done
+        rmmod virtio_gpu || echo 'RX FAIL hosted graphics cleanup'
+    fi
+}
+phase=platform
+trap 'echo "RX FAIL hosted entry phase=$phase"; cleanup_display || :; poweroff -f' EXIT
+test "$(cat /sys/class/dmi/id/product_name)" = ryxunx-hosted-vm
+test "$(grep -c ^processor /proc/cpuinfo)" = 24
+grep -q 'AuthenticAMD' /proc/cpuinfo
+grep -qw rdpid /proc/cpuinfo
+read -r mode </mode
+read -r ncpus </ncpus
+echo "RX BOOT $mode AMD cpus=24"
+echo 'ryxunx   /   AMD Linux host   /   starting XNU' >/dev/tty1
+insmod /fki.ko
+model=GPD-Pocket4
+if test -f /uart-profile; then
+    # Select the existing XnuPlatform UART personality on a disposable
+    # BaseSystem only. Keep the GPD target and installed trials distinct.
+    test "$mode" = hosted-recovery
+    model=MacBookPro16,2
+    echo 'RX TEST recovery Intel UART profile'
+fi
+set -- ncpus="$ncpus" mb=256 model="$model" fix_deadline=0
+if test "$mode" = tahoe-hosted || test "$mode" = hosted-recovery; then
+    phase=power
+    . /battery-enable
+    phase=nvme
+    while read -r driver; do insmod "$driver"; done </drivers
+    timeout 10 sh -c 'until test -b /dev/nvme0n1; do sleep .1; done'
+    phase=geometry
+    sectors=268435456
+    if test "$mode" = hosted-recovery; then sectors=2912323; fi
+    test "$(cat /sys/block/nvme0n1/size)" = "$sectors"
+    phase=serial
+    # The NVMe serial field has a fixed width of 20, padded with spaces.
+    grep -Eq '^ryxunx-target {0,7}$' /sys/class/nvme/nvme0/serial
+    phase=preboot
+    read -r system </boot/system
+    read -r system_id </boot/id
+    read -r seconds </seconds
+    case "$seconds" in 180|600|1200) ;; *) exit 1 ;; esac
+    set -- "$@" extra_mb=3072 disk=/dev/nvme0n1 root="$system" system_id="$system_id" \
+        fb=2560x1600 logo=/boot/logo timeout="$seconds" stall=12
+    if test "$mode" = hosted-recovery; then
+        test ! -e /boot/manifest && test ! -e /boot/group
+        set -- "$@" recovery=1
+        echo 'RX VERIFIED isolated BaseSystem geometry'
+    else
+        read -r group </boot/group
+        read -r snapshot </boot/snapshot
+        set -- "$@" boot_uuid="$group" preboot_uuid="$group" root_snapshot="$snapshot" \
+            arv_root_hash=/boot/root arv_manifest=/boot/manifest
+    fi
+    echo 'RX VERIFIED hosted NVMe and startup metadata supplied'
+    phase=radios
+    stty -F /dev/ttyS1 115200 -echo
+    sh /radios.sh >/dev/ttyS1 2>&1 &
+    links=$!
+    timeout 35 sh -c 'until test -f /run/radios-ready; do kill -0 "$1" || exit 1; sleep .1; done' sh "$links"
+    echo 'RX VERIFIED virtual network services started'
+    if test -x /xnudrmd; then
+        phase=venus
+        test -c /dev/xnu-hostcall
+        test -c /dev/dri/renderD128
+        /xnudrmd -v /dev/dri/renderD128 >/run/render-log 2>&1 &
+        drm_pid=$!
+        timeout 6 sh -c 'until grep -Fq "xnudrmd: serving /dev/dri/renderD128" /run/render-log; do
+            kill -0 "$1" || exit 1; sleep .1; done' sh "$drm_pid"
+        set -- "$@" gpu_model=Radeon-890M-Venus gpu_drm=1
+        echo 'RX VERIFIED hosted Venus transport ready'
+    fi
+    duration=$((seconds + 20))
+else
+    set -- "$@" extra_mb=768 timeout=30 stall=8
+    duration=42
+fi
+phase=xnu86
+insmod /xnu86.ko "$@"
+if test -x /panel; then
+    phase=panel
+    set -- -f 144 -c /dev/dri/card0
+    if test -f /right-up; then set -- "$@" -r; fi
+    if test -f /mirror; then
+        test -c /dev/dri/card1
+        sink=
+        for port in /sys/class/drm/card1-Virtual-*; do
+            test -r "$port/status" && grep -qx connected "$port/status" || continue
+            test -z "$sink"
+            sink=${port##*/card1-}
+        done
+        test -n "$sink"
+        set -- "$@" -M "$sink" -D /dev/dri/card1
+    fi
+    /panel "$@" >/dev/ttyS1 2>&1 &
+    screen=$!
+    phase=power
+    timeout 10 sh -c 'until test -c /dev/xnu-chan0; do sleep .1; done'
+    /power >/dev/ttyS1 2>&1 &
+    battery_pid=$!
+    if test -x /sleep-test; then
+        test "$mode" = hosted-recovery
+        /sleep-test &
+    fi
+fi
+phase=observe
+for i in $(seq 1 "$duration"); do
+    sleep 1
+    if dmesg | grep -Fq "xnu86: XNU's run ended:"; then break; fi
+done
+# This test may be left waiting for the root disk. Never unload the
+# module while its CPUs are still executing in the hosted world.
+if test "$mode" = tahoe-hosted || test "$mode" = hosted-recovery; then
+    grep -E '^RX (HCI|FAIL)' /run/hci-log >/dev/ttyS1 || :
+    if test -n "${battery_pid:-}"; then
+        kill "$battery_pid" 2>/dev/null || :
+        wait "$battery_pid" || :
+    fi
+    cleanup_display
+    echo 'RX END hosted system observation'
+else
+    echo 'RX END hosted diskless'
+fi
+trap - EXIT
+poweroff -f

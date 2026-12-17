@@ -1,0 +1,69 @@
+--- a/x86/tools/xnu86-screen.c
++++ b/x86/tools/xnu86-screen.c
+@@ -794,4 +794,42 @@
+ }
+ 
++/* Re-establish the scanout on the original open DRM master. A suspended
++ * device may have lost both its scanout memory and pending flip events.
++ * Neither a cached buffer comparison nor frame_seq can detect that loss. */
++static int rx_panel_resume(void)
++{
++	struct drm_mode_crtc set = {
++		.crtc_id = crtc_id, .fb_id = fb_ids[front_buf],
++		.set_connectors_ptr = (uintptr_t)&conn_id, .count_connectors = 1,
++		.mode = mode, .mode_valid = 1,
++	};
++	wait_flip(80);
++	if (ioctl(drm, DRM_IOCTL_MODE_SETCRTC, &set))
++		return -1;
++	have_prevs[0] = have_prevs[1] = have_prev = 0;
++	page_flip_ok = n_drm_bufs > 1;
++	if (mirror.name) {
++		rx_mirror_release();
++		mirror_probe_time = -1;
++	}
++	return 0;
++}
++
++static int rx_resume_changed(unsigned *last)
++{
++	unsigned n;
++	FILE *epoch = fopen("/sys/module/xnu86/parameters/resume_epoch", "re");
++	if (!epoch)
++		return -1;
++	int ok = fscanf(epoch, "%u", &n);
++	fclose(epoch);
++	if (ok != 1)
++		return -1;
++	if (*last == n)
++		return 0;
++	*last = n;
++	return 1;
++}
++
+ /* ---- the backlight: macOS's brightness (XnuDisplay's XnuBacklight, 0 to 1024, 4 bytes each) ---- */
+ 
+@@ -1505,4 +1543,6 @@
+ 	uint64_t last_seq = ~0ULL;
+ 	unsigned int poll_div = 0;
++	unsigned rx_epoch = 0;
++	struct timespec rx_poll = {};
+ 	while (!stop) {
+ 		struct timespec now;
+@@ -1521,4 +1561,16 @@
+ 			break;
+ 		clock_gettime(CLOCK_MONOTONIC, &now);
++		if (now.tv_sec != rx_poll.tv_sec || now.tv_nsec - rx_poll.tv_nsec > 250000000L) {
++			rx_poll = now;
++			int changed = rx_resume_changed(&rx_epoch);
++			if (changed < 0 || (changed && rx_panel_resume())) {
++				fprintf(stderr, "RX FAIL hosted display resume\n");
++				break;
++			}
++			if (changed) {
++				last_seq = ~0ULL;
++				fprintf(stderr, "RX PM display reset epoch=%u\n", rx_epoch);
++			}
++		}
+ 		if ((long long)(now.tv_sec - next.tv_sec) * 1000000000LL + (now.tv_nsec - next.tv_nsec) > 100000000LL)
+ 			next = now;

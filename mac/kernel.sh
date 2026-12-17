@@ -97,28 +97,38 @@ elif [[ ! -e "$work/src/EXTERNAL_HEADERS/TrustCache/API.h" ]]; then
     echo 'Compile test only. TrustCache runtime compatibility is unverified.'
 fi
 cp xnu/ryxunx_amd.h xnu/ryxunx_hosted.h xnu/ryxunx_cpu.inc xnu/ryxunx_clock.inc "$work/src/osfmk/i386/"
-for diff in xnu/amd-*.patch; do
-    patch -f -p1 -d "$work/src/osfmk/i386" < "$diff"
-done
-patch -f -F 0 -p1 -d "$work/src/osfmk/i386" < xnu/hosted-machine.patch
-cp xnu/ryxunx_memory.inc linux/rx_memory.h "$work/src/osfmk/i386/"
-printf '\n#include "ryxunx_memory.inc"\n' >> "$work/src/osfmk/i386/i386_vm_init.c"
-cp xnu/ryxunx_local.inc "$work/src/osfmk/i386/"
-printf '\n#include "ryxunx_local.inc"\n' >> "$work/src/osfmk/i386/mp_desc.c"
-cp xnu/ryxunx_thread.inc linux/rx_thread.h "$work/src/osfmk/i386/"
-printf '\n#include "ryxunx_thread.inc"\n' >> "$work/src/osfmk/i386/pcb.c"
-cp xnu/ryxunx_io.h xnu/ryxunx_io.c upstream/xnu-patches/include/linux64_abi.h "$work/src/osfmk/i386/"
-cp xnu/ryxunx_power.c linux/rx_battery.h "$work/src/osfmk/i386/"
-patch -f -F 0 -p1 -d "$work/src" < xnu/hosted-io.patch
-{
-    printf '\n'
-    cat xnu/hosted-io.exports
-} >> "$work/src/config/Private.x86_64.MacOSX.exports"
-cp xnu/ryxunx_console.h xnu/ryxunx_console.inc "$work/src/osfmk/console/"
-patch -f -F 0 -p1 -d "$work/src/osfmk/console" < xnu/hosted-console.patch
-if [[ $RX_DISKLESS_PROVIDER == 1 ]]; then
-    [[ $kernel_name == kernel.compile-check ]] || exit 2
-    python3 mac/open_provider.py "$work/src" "$work/mbedtls"
+if [[ -n ${RX_X86_TREE:-} ]]; then
+    [[ -n ${KDKROOT:-} && $kernel_name == kernel.development && $RX_DISKLESS_PROVIDER == 0 ]] || exit 2
+    python3 mac/hosted.py "$work/src" "$RX_X86_TREE"
+    # The hosted entry installs its syscall target through Linux, so
+    # the standalone patch that initializes SYSENTER does not apply.
+    for diff in xnu/amd-{cpuid,fpu,tsc}.patch; do
+        patch -f -F 0 -p1 -d "$work/src/osfmk/i386" < "$diff"
+    done
+else
+    for diff in xnu/amd-*.patch; do
+        patch -f -p1 -d "$work/src/osfmk/i386" < "$diff"
+    done
+    patch -f -F 0 -p1 -d "$work/src/osfmk/i386" < xnu/hosted-machine.patch
+    cp xnu/ryxunx_memory.inc linux/rx_memory.h "$work/src/osfmk/i386/"
+    printf '\n#include "ryxunx_memory.inc"\n' >> "$work/src/osfmk/i386/i386_vm_init.c"
+    cp xnu/ryxunx_local.inc "$work/src/osfmk/i386/"
+    printf '\n#include "ryxunx_local.inc"\n' >> "$work/src/osfmk/i386/mp_desc.c"
+    cp xnu/ryxunx_thread.inc linux/rx_thread.h "$work/src/osfmk/i386/"
+    printf '\n#include "ryxunx_thread.inc"\n' >> "$work/src/osfmk/i386/pcb.c"
+    cp xnu/ryxunx_io.h xnu/ryxunx_io.c upstream/xnu-patches/include/linux64_abi.h "$work/src/osfmk/i386/"
+    cp xnu/ryxunx_power.c linux/rx_battery.h "$work/src/osfmk/i386/"
+    patch -f -F 0 -p1 -d "$work/src" < xnu/hosted-io.patch
+    {
+        printf '\n'
+        cat xnu/hosted-io.exports
+    } >> "$work/src/config/Private.x86_64.MacOSX.exports"
+    cp xnu/ryxunx_console.h xnu/ryxunx_console.inc "$work/src/osfmk/console/"
+    patch -f -F 0 -p1 -d "$work/src/osfmk/console" < xnu/hosted-console.patch
+    if [[ $RX_DISKLESS_PROVIDER == 1 ]]; then
+        [[ $kernel_name == kernel.compile-check ]] || exit 2
+        python3 mac/open_provider.py "$work/src" "$work/mbedtls"
+    fi
 fi
 cd "$work"
 if [[ -n ${RX_SDKROOT:-} ]]; then
@@ -146,6 +156,11 @@ args=(SDKROOT="$sdk" SDKROOT_RESOLVED="$sdk" HOST_SDKROOT_RESOLVED="$source_sdk"
       SDKVERSION="$version" PLATFORMPATH="$platform" PLATFORM=MacOSX ARCH_CONFIGS=X86_64
       KERNEL_CONFIGS=DEVELOPMENT DO_CTFMERGE=0 BUILD_WERROR=0)
 if [[ -n ${KDKROOT:-} ]]; then args+=("KDKROOT=$KDKROOT"); fi
+if [[ -n ${RX_X86_TREE:-} ]]; then
+    # The assembly and C views of the x86 selectors must agree.
+    args+=(RC_NONARCH_CFLAGS="-DXNULINUX_X86=1" CFLAGS_EXTRA="-DXNULINUX_X86=1"
+           RC_ProjectSourceVersion=12377.121.6 BUILD_LTO=0)
+fi
 kernel_make "${args[@]}" installhdrs
 ditto src/BUILD/dst "$sdk"
 xcodebuild -project libdispatch/libdispatch.xcodeproj -target libfirehose_kernel \
@@ -183,6 +198,16 @@ fi
 test -s "$kernel"
 lipo "$kernel" -verify_arch x86_64
 xcrun nm -j "$kernel" >"$work/symbols"
+if [[ -n ${RX_X86_TREE:-} ]]; then
+    for sym in _xnulinux_host _vstart _kernel_bootstrap _bsd_init _dsmos_page_transform_hook; do
+        grep -Fqx "$sym" "$work/symbols" || { echo "Missing hosted symbol $sym" >&2; exit 1; }
+    done
+    if grep -Eq '^(_rx_provider_ready|_rx_fki_io_activate)$' "$work/symbols"; then exit 1; fi
+    mkdir "$OUT/hosted"
+    cp "$kernel" "$OUT/hosted/kernel.development"
+    echo "RX BUILT hosted AMD DEVELOPMENT kernel only"
+    exit 0
+fi
 for sym in _rx_fki_cpu_init _rx_fki_clock_init _rx_fki_console_write _rx_fki_io_activate _rx_fki_battery_publish \
            _rx_fki_memory_init _pmap_free_pages _pmap_valid_page _pmap_next_page _pmap_next_page_hi _pmap_next_page_large \
         _rx_fki_cpu_geometry _rx_fki_bind_cpu _scdatas _cpu_data_ptr _cpu_number _rx_fki_chan_dispatch \

@@ -19,6 +19,7 @@ cp "$OUT/pe/platform.bin" "$stage/lib/firmware/ryxunx/platform"
 cp "$(command -v busybox)" "$stage/bin/busybox"
 if readelf -l "$stage/bin/busybox" | grep -q INTERP; then echo "Need busybox-static" >&2; exit 1; fi
 cp vm/init "$stage/init"
+cp vm/battery-enable "$stage/"
 chmod 755 "$stage/init"
 cp "$OUT"/modules/{fki,rx_test,rx_pm_test,rx_net_test,rx_machine_test}.ko "$stage/"
 cp "$OUT/xnu-ko/rx_stage.ko" "$stage/"
@@ -58,27 +59,10 @@ if [[ -n ${XNU_IMAGE:-} ]]; then
 fi
 iasl -p "$OUT/battery" vm/battery.asl
 cp "$OUT/ryxunx-vt" "$stage/"
-mkdir -p "$stage/lib64" "$stage/lib"
-cp -L /lib64/ld-linux-x86-64.so.2 "$stage/lib64/"
 cp vm/radios.sh vm/ble.sh "$stage/"
-mkdir -p "$stage/opt/iproute2"
-cp -L "$(command -v ip)" "$stage/opt/iproute2/ip"
-mkdir -p "$stage/lib/firmware"
-for file in regulatory.db regulatory.db.p7s; do
-    path="$ROOT/lib/firmware/$file"
-    [[ -f $path ]] || path="$path-upstream"
-    cp -L "$path" "$stage/lib/firmware/$file"
-done
-for tool in iw hostapd wpa_supplicant wpa_cli btvirt btmgmt; do
-    cp "$(command -v "$tool")" "$stage/bin/$tool"
-done
 cc -std=gnu11 -O2 -Wall -Wextra -Werror -Ilinux -isystem "$ROOT/usr/include" \
     vm/gatt.c -L"$ROOT/usr/lib/x86_64-linux-gnu" -lbluetooth -o "$stage/gatt"
-# Resolve only freshly built programs and trusted distribution binaries.
-ldd "$stage/ryxunx-vt" "$stage/opt/iproute2/ip" "$stage/gatt" "$stage/bin/"{iw,hostapd,wpa_supplicant,wpa_cli,btvirt,btmgmt} |
-    awk '$2 == "=>" && $3 ~ /^\// {print $3}' | sort -u > "$stage/libraries"
-while read -r path; do cp -L "$path" "$stage/lib/"; done < "$stage/libraries"
-rm "$stage/libraries"
+bash vm/radio-tools.sh "$stage" "$stage/ryxunx-vt" "$stage/gatt"
 bash vm/diagnostics.sh "$stage"
 for tool in pattern input touch; do
     cc -std=gnu11 -O2 -Wall -Wextra -Werror -static "vm/$tool.c" -o "$stage/$tool"

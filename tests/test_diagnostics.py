@@ -31,6 +31,39 @@ def check_clear(test, output):
 
 
 class TestReport(unittest.TestCase):
+    def test_hosted_redaction_and_scope(self):
+        self.add("tahoe-hosted.log", "\n".join((
+            "RX VERIFIED isolated writable overlay",
+            "RX BOOT tahoe-hosted AMD cpus=24",
+            "[    1.234566] fki: x86_64 host, caps "+PRIVATE,
+            "[    1.234567] xnu: authenticate_root_hash:1: disk1s4 successfully validated on-disk root hash",
+            "[    1.234568] xnu: XnuWiFi: Linux's radio: 38 channels, "+PRIVATE,
+            "[    1.234569] xnu: XnuHID: digitizer ("+PRIVATE+"): IOHIDInterface > IOHIDEventDriver",
+            "[    1.234570] xnu: RX LOCK unix=488 count=2 rc=0",
+            "[    1.234571] xnu: RX LOCK debug offset=43212092 mode=-1",
+            "[    1.234572] xnu: Waiting for DSMOS...",
+            "RX VERIFIED hosted KMS 2560x1600 143986 mHz",
+            "RX VERIFIED hosted trial metadata unchanged",
+        )))
+        self.add("hosted-cpu.log", "RX PASS hosted CPU=23 worlds=90 user=70 syscalls=60 errors=0")
+        self.add("boot/intel-kvm-ovmf-sample-02.log", "Successfully spawned WindowServer[123] "+PRIVATE)
+        rows = {row["source"]:row for row in c.test_logs(self.base)}
+        row = rows["tahoe-hosted"]
+        for key in ("hosted.linux","hosted.touch","hosted.apfs","hosted.wifi","xnu.dsmos_wait"):
+            self.assertEqual(row["counts"].get(key), 1, key)
+        self.assertEqual(row["measurements"]["hosted_kms_millihz"],143986)
+        self.assertEqual(row["first_issue"]["event"],"hosted.rename_error")
+        self.assertEqual(row["boot"]["failure"],"collection")
+        self.assertFalse(row["boot"]["windowserver_spawn"])
+        self.assertNotIn("xnu.windowserver",row["counts"])
+        self.assertEqual(rows["hosted-cpu"]["counts"],{"hosted.cpu":1})
+        self.assertEqual(rows["installed-sample-intel"]["counts"],{"xnu.windowserver":1})
+        content = json.dumps(rows,ensure_ascii=False)
+        check_clear(self,content)
+        self.assertNotIn("43212092",content)
+        with patch.object(c,"MAX_LOG",360):
+            self.assertNotIn("boot",c.from_file(self.base/"tahoe-hosted.log","tahoe-hosted"))
+
     def test_venus_raster_and_mapping_stay_separate(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

@@ -1,0 +1,126 @@
+--- a/x86/tools/xnu86-screen.c
++++ b/x86/tools/xnu86-screen.c
+@@ -43,4 +43,5 @@
+ #include <linux/kd.h>
+ #include <linux/vt.h>
++#include "direct_touch.h"
+ 
+ #define FB_DEV "/dev/xnu86-fb"
+@@ -924,7 +925,8 @@
+ /* ---- input ---- */
+ 
+-enum { IN_KEYBOARD = 1, IN_MOUSE = 2, IN_TOUCHPAD = 4, IN_KEYS = 8 };	/* (IN_KEYS: the firmware's brightness keys) */
++enum { IN_KEYBOARD = 1, IN_MOUSE = 2, IN_TOUCHPAD = 4, IN_KEYS = 8, IN_DIRECT = 16 };	/* (IN_KEYS: the firmware's brightness keys) */
+ 
+ static struct input {
++	struct rx_mt digitizer;
+ 	char path[300];
+ 	int fd, kind;
+@@ -1007,4 +1009,13 @@
+ 			}
+ 		}
++		if (!in->kind && BIT(props, INPUT_PROP_DIRECT) && BIT(ev, EV_ABS) &&
++		    BIT(abs, ABS_MT_SLOT) && BIT(abs, ABS_MT_TRACKING_ID) &&
++		    BIT(abs, ABS_MT_POSITION_X) && BIT(abs, ABS_MT_POSITION_Y)) {
++			int owned = 0;
++			for (int j = 0; j < nin; j++)
++				owned |= ins[j].kind & IN_DIRECT;
++			if (!owned && rx_mt_probe(&in->digitizer, fd, 0) == 0)
++				in->kind = IN_DIRECT;
++		}
+ 		if (!in->kind && BIT(ev, EV_KEY) && BIT(keys, KEY_BRIGHTNESSUP))
+ 			in->kind |= IN_KEYS;
+@@ -1013,4 +1024,6 @@
+ 			continue;
+ 		}
++		if (in->kind & IN_DIRECT)
++			fprintf(stderr, "RX HID direct slots=%d\n", in->digitizer.count);
+ 		fprintf(stderr, "xnu86-screen: %s: %s%s%s%s\n", path, name, in->kind & IN_KEYBOARD ? " (keyboard)" : "",
+ 			in->kind & IN_MOUSE ? " (mouse)" : "", in->kind & IN_TOUCHPAD ? " (touchpad)" : in->kind & IN_KEYS ? " (brightness keys)" : "");
+@@ -1221,4 +1234,9 @@
+ static void input_event(struct input *in, const struct input_event *ev)
+ {
++	if (in->kind & IN_DIRECT) {
++		if (rx_mt_event(&in->digitizer, in->fd, ev, infd))
++			stop = 1;
++		return;
++	}
+ 	int dev = in->kind & IN_TOUCHPAD ? 3 : 1;
+ 	long long ms = (long long)ev->input_event_sec * 1000 + ev->input_event_usec / 1000;
+@@ -1356,4 +1374,7 @@
+ {
+ 	fprintf(stderr, "xnu86-screen: %s is gone\n", ins[i].path);
++	if (ins[i].kind & IN_DIRECT) {
++		rx_mt_release(&ins[i].digitizer, infd);
++	}
+ 	close(ins[i].fd);
+ 	memmove(&ins[i], &ins[i + 1], (nin - i - 1) * sizeof(ins[0]));
+@@ -1384,4 +1405,7 @@
+ 	}
+ 	for (int i = 0; i < nin; i++) {
++		if (infd >= 0 && (ins[i].kind & IN_DIRECT)) {
++			rx_mt_release(&ins[i].digitizer, infd);
++		}
+ 		ioctl(ins[i].fd, EVIOCGRAB, 0);
+ 		close(ins[i].fd);
+@@ -1402,5 +1426,15 @@
+ 		pfd[nfds++] = (struct pollfd){ .fd = watch, .events = POLLIN };	/* (-1: none, ignored) */
+ 		pfd[nfds++] = (struct pollfd){ .fd = in_wake_fd, .events = POLLIN };
+-		if (poll(pfd, (nfds_t)nfds, -1) <= 0)
++		int timeout = -1;
++		for (int j = 0; j < nin; j++) {
++			struct rx_mt *d = &ins[j].digitizer;
++			if (!(ins[j].kind & IN_DIRECT) || !d->pending)
++				continue;
++			if (rx_mt_flush(d, infd))
++				return NULL;
++			if (d->pending)
++				timeout = 2;
++		}
++		if (poll(pfd, (nfds_t)nfds, timeout) <= 0)
+ 			continue;
+ 		int n0 = nin;
+--- a/x86/xnu86/xnu86_main.c
++++ b/x86/xnu86/xnu86_main.c
+@@ -537,4 +537,29 @@
+ static u64 hid_ring_drops;
+ 
++/* Five related slots must become visible in one release operation. */
++static ssize_t rx_input_frame(const char __user *buf)
++{
++	u8 record[5][HID_RING_SLOT];
++	u32 *headp = (u32 *)(hid_ring + HID_RING_HEAD);
++	u32 *tailp = (u32 *)(hid_ring + HID_RING_TAIL);
++	u32 i, head, tail;
++
++	if (copy_from_user(record, buf, sizeof(record)))
++		return -EFAULT;
++	for (i = 0; i < ARRAY_SIZE(record); ++i)
++		if (record[i][0] != 5 || record[i][1] != HID_RING_SLOT - 2 ||
++		    record[i][2] != record[0][2] || record[i][3] != i)
++			return -EINVAL;
++	head = READ_ONCE(*headp);
++	tail = smp_load_acquire(tailp);
++	if (head - tail > HID_RING_NSLOTS - ARRAY_SIZE(record))
++		return -EAGAIN;
++	for (i = 0; i < ARRAY_SIZE(record); ++i)
++		memcpy(hid_ring + HID_RING_SLOTS + ((head+i) % HID_RING_NSLOTS) * HID_RING_SLOT,
++		       record[i], HID_RING_SLOT);
++	smp_store_release(headp, head + ARRAY_SIZE(record));
++	return sizeof(record);
++}
++
+ static ssize_t xnu86_input_write(struct file *f, const char __user *buf, size_t len, loff_t *pos)
+ {
+@@ -545,4 +570,11 @@
+ 	if (len % HID_RING_SLOT)
+ 		return -EINVAL;
++	if (len == HID_RING_SLOT * 5) {
++		u8 tag;
++		if (get_user(tag, buf))
++			return -EFAULT;
++		if (tag == 5)
++			return rx_input_frame(buf);
++	}
+ 	while (done < len) {
+ 		u32 head = READ_ONCE(*(u32 *)(hid_ring + HID_RING_HEAD));

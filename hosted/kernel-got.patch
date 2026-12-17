@@ -1,0 +1,39 @@
+--- a/x86/xnu86/xnu86_main.c
++++ b/x86/xnu86/xnu86_main.c
+@@ -45,6 +45,7 @@
+ #include <asm/trapnr.h>
+ #include "fki.h"
+ #include "fxk.h"
++#include "rx_got.h"
+ #include "xnulinux_x86_host.h"
+ 
+ #define PTE_P	0x001ULL
+@@ -2020,7 +2021,6 @@
+ 	struct fxk_cpu *c;
+ 	u64 cr3;
+ 	bool in_xnu;
+-	int i;
+ 
+ 	if (lcpu >= FXK_MAX_LCPUS || !(v = vcpu_by_lcpu[lcpu]))
+ 		return NMI_DONE;
+@@ -2791,6 +2791,10 @@
+ 		xnu86_free();
+ 		return n;
+ 	}
++	if (!rx_match(file, flen)) {
++		err = -EBADMSG;
++		goto out;
++	}
+ 	err = fki_contig_alloc((unsigned long)mb << 20, &block);
+ 	if (err)
+ 		goto out;
+@@ -2809,5 +2813,9 @@
+ 	err = load_kc(file, flen, slide, &end, &vstart, &hostsym, &kc_hdr);
+ 	if (err == -ENOENT)
+ 		err = load_kernel(file, flen, slide, &end, &vstart, &hostsym);
++	if (err)
++		goto out;
++
++	err = rx_slide_got(block.va, end, slide);
+ 	if (err)
+ 		goto out;

@@ -1,0 +1,13 @@
+--- a/gpu/xnu-drm/xnudrmd.c
++++ b/gpu/xnu-drm/xnudrmd.c
+@@ -50,8 +50,10 @@
+ static int dgpu_idle_secs = 10;
+ static int is_worker, worker_sock = -1, worker_hc = -1;
++#ifdef XNUDRM_VIRGL
+ static int dgpu_sock = -1;
+ static pid_t dgpu_pid = -1;
+ static int dgpu_clients;
+ static uint64_t dgpu_idle_since;
++#endif
+ static volatile sig_atomic_t stopping;
+ static void on_stop(int sig) { (void)sig; stopping = 1; }

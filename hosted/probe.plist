@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>ryxunx Recovery Diagnostics</string>
+  <key>CFBundleIdentifier</key><string>org.ryxunx.recovery.probe</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleExecutable</key><string>rxprobe</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>Check whether CoreBluetooth can access the virtual Bluetooth controller.</string>
+</dict>
+</plist>

@@ -56,11 +56,17 @@ def choose(kit, kits=Path("/Library/Developer/KDKs")):
 
 
 def check_volume(volume, build):
+    check(not any(p.suffix.lower() == ".kdk" for p in (volume, *volume.parents)),
+          "The KDK is not a complete target system volume")
     p = volume/"System/Library/CoreServices/SystemVersion.plist"
     info = plistlib.loads(read(p, 1 << 20))
     check(info.get("ProductVersion") == TARGET and info.get("ProductBuildVersion") == build,
           f"The target root must be Tahoe {TARGET} {build}. Select it with --volume.")
     check((volume/"System/Library/Extensions").is_dir(), "Missing extension repository")
+    init = volume/"sbin/launchd"
+    check(volume in init.resolve().parents, "The target launchd must belong to this volume")
+    executable = intel_slice(read(init, 32 << 20))
+    check(struct.unpack_from("<I", executable, 12)[0] == 2, "Expected an Intel launchd executable")
 
 
 def check_compiler():
@@ -197,9 +203,10 @@ def digest(file):
     return h.hexdigest()
 
 
-def development_kernel(kernel):
+def development_kernel(kernel, *, hosted=False):
     check(not kernel.name.startswith("kernel.compile-check"), "Compile-check kernel not accepted")
     data = intel_slice(read(kernel))
+    check((b"_xnulinux_host\0" in data) == hosted, "Expected a different XNU machine interface")
     check(b"ryxunx-diskless-only" not in data and b"_rx_provider_ready" not in data,
           "The diskless open provider cannot be used with a KDK collection")
     version = KERNEL_VERSION.search(data)
@@ -223,8 +230,12 @@ def run(args):
         print(name, "present" if name in includes else "not found in kit or --headers")
     volume = args.volume.expanduser().resolve()
     issues = []
+    hosted = getattr(args, "hosted", None)
+    check(not hosted or args.action == "build", "--hosted is only for the local build action")
     if args.action in ("check", "collection"):
         try:
+            check(volume != kit and kit not in volume.parents,
+                  "The KDK is not a complete target system volume")
             check_volume(volume, build)
         except (ValueError, OSError) as err:
             issues.append(str(err))
@@ -246,8 +257,6 @@ def run(args):
         return 0
     check(not issues, "\n".join(issues))
     if args.action == "collection":
-        check(volume != kit and kit not in volume.parents,
-              "The KDK is not a complete target system volume")
         check("TrustCache" in includes or args.kernel,
               "Use --headers for matching TrustCache or --kernel for your verified build")
     check(not args.kernel or args.action == "collection", "Use --kernel only with collection")
@@ -264,6 +273,10 @@ def run(args):
         env.pop("TRUSTCACHE_HEADERS", None)
         env.pop("XNU_EXTRA_HEADERS", None)
         env.pop("RX_DISKLESS_PROVIDER", None)
+        env.pop("RX_X86_TREE", None)
+        if hosted:
+            check("TrustCache" in includes, "Hosted XNU requires the matching KDK headers")
+            env["RX_X86_TREE"] = str(hosted.expanduser().resolve())
         env.update(KDKROOT=str(kit), OUT=str(work), XNU_SRC=str(work/"xnu"))
         extra = work/"extra-headers"
         if "TrustCache" in includes:
@@ -276,12 +289,12 @@ def run(args):
         if extra.exists():
             env["XNU_EXTRA_HEADERS"] = str(extra)
         subprocess.run(["/bin/bash", "mac/kernel.sh"], cwd=ROOT, env=env, check=True)
-        kernel = work/"intel"/"kernel.development"
+        kernel = work/("hosted" if hosted else "intel")/"kernel.development"
         if not kernel.is_file() and (work/"intel"/"kernel.compile-check").is_file():
             check(args.action == "build", "Unverified public TrustCache ABI. Collection stopped")
             print("RX COMPILE ONLY", work/"intel"/"kernel.compile-check")
             return 0
-    development_kernel(kernel)
+    development_kernel(kernel, hosted=bool(hosted))
     print("Linked Intel kernel", kernel, digest(kernel), flush=True)
     if args.action == "build":
         return 0
@@ -317,6 +330,7 @@ def main():
     cli.add_argument("action", choices=("check-host", "check", "build", "collection"), nargs="?", default="check")
     cli.add_argument("--kdk", type=Path, help="installed KDK_26.5_25F71.kdk folder")
     cli.add_argument("--headers", type=Path, help="matching external headers under a common parent")
+    cli.add_argument("--hosted", type=Path, help="pinned xnulinux-intel/x86 source folder, for Linux-hosted XNU")
     cli.add_argument("--kernel", type=Path, help="existing verified Intel development kernel")
     cli.add_argument("--volume", type=Path, default=Path("/"), help="matching local Tahoe 26.5 root")
     cli.add_argument("--out", type=Path, default=Path.home()/"ryxunx-build")

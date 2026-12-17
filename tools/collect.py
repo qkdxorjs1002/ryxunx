@@ -16,7 +16,7 @@ import subprocess
 import sys
 import zipfile
 
-from events import classify, FAILURES
+from events import classify, FAILURES, hosted_observations
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_LOG = 6 << 20
@@ -87,6 +87,10 @@ def command(args, timeout=8, cwd=None):
 def log_record(origin, status, data, **metadata):
     if status == "ok" and (not data.strip() or data.strip()=="-- No entries --"):
         status = "empty"
+    if status == "ok" and not metadata.get("truncated"):
+        boot = hosted_observations(data,origin)
+        if boot:
+            metadata["boot"] = boot
     return {"source": origin, "status": status, **metadata, **classify(data)}
 
 
@@ -373,6 +377,10 @@ def test_logs(folder):
     # Darwin log is never evidence of an integrated Linux-hosted session.
     records = []
     for name, source in (("guest.log","linux-vm"), ("guest-kernel.log","linux-vm-kernel"),
+                         ("hosted-cpu.log","hosted-cpu"), ("hosted-kernel.log","hosted-kernel"),
+                         ("hosted-kc.log","hosted-kc"), ("tahoe-hosted.log","tahoe-hosted"),
+                         ("hosted-recovery.log","hosted-recovery"),
+                         ("tahoe-bridge.log","tahoe-bridge"),
                          ("venus-fki.log","venus-fki"), ("venus-fki-kernel.log","venus-fki-kernel"),
                          ("desktop.txt","mac-desktop-probe"),
                          ("metal.txt","mac-metal-probe"), ("venus/bridge.log","venus-bridge")):
@@ -471,6 +479,59 @@ def summary(doc):
             lines.append("  IOKit이 ACPI 플랫폼 드라이버를 찾지 못했습니다.")
             lines.append("  사용한 커널의 종류와 가상 펌웨어의 CPU 표, 플랫폼 드라이버의 연결 여부를 확인하세요.")
         counts = ev["counts"]
+        boot = ev.get("boot")
+        if boot:
+            lines.append("  연속으로 확인한 부팅 단계  " + boot["chain"])
+            if boot["failure"]:
+                lines.append("  다음 확인 지점  " + boot["failure"])
+            if boot.get("power_sequence"):
+                lines.append("  전원 전환 확인  배터리 → 충전 → 배터리")
+            if boot.get("touch_sequence"):
+                lines.append("  두 접점의 입력과 해제를 IOHID에서 확인했습니다.")
+            if boot.get("recovery_input"):
+                lines.append("  복구판에서 언어 선택 화면, 키보드 및 포인터 반응을 확인했습니다.")
+                lines.append("  이 결과에는 설치된 macOS의 로그인과 데스크톱이 포함되지 않습니다.")
+                if counts.get("hosted.usb_hotplug"):
+                    lines.append("  추가한 가상 USB 마우스와 이를 분리한 뒤의 기존 마우스가 화면에서 움직였습니다.")
+                if counts.get("hosted.absolute_touch"):
+                    lines.append("  터치 위치가 복구 화면의 실제 포인터 좌표와 일치했습니다.")
+                if counts.get("hosted.touch_selection"):
+                    lines.append("  한 손가락으로 목록의 선택 항목을 바꿨습니다.")
+            if boot.get("lan_echo"):
+                lines.append("  가상 유선망에서 macOS의 ICMP 응답을 세 번 확인했습니다.")
+            if boot.get("wifi_echo"):
+                lines.append("  가상 Wi-Fi에서 WPA2 연결과 macOS의 ICMP 응답을 확인했습니다.")
+            elif boot.get("wifi_scan"):
+                lines.append("  macOS가 가상 AP를 검색했습니다. 연결 후 송수신은 아직 확인되지 않았습니다.")
+            if boot.get("hci_advertising"):
+                lines.append("  가상 BLE 광고가 FKI에 전달됐습니다. CoreBluetooth 앱의 동작은 별도 확인 대상입니다.")
+            if boot.get("att_peer"):
+                lines.append("  BLE 시험 기기가 연결을 수락하고 배터리 읽기에 응답한 뒤 알림을 보냈습니다.")
+            for kind,label in (("s2idle","대기 모드"),("deep","S3")):
+                if boot.get("resume_"+kind):
+                    lines.append(f"  {label} 복귀 후 같은 macOS 복구 세션에서 입력과 전원 변화를 확인했습니다.")
+        if counts.get("hosted.linux"):
+            milestones = (("hosted.overlay","임시 디스크"), ("hosted.handoff","XNU 진입"),
+                          ("hosted.driver","IOKit"), ("hosted.apfs","서명 루트"),
+                          ("xnu.launchd","launchd"), ("hosted.startup","초기 부팅 종료"),
+                          ("xnu.windowserver","WindowServer 생성"))
+            found = [title for name,title in milestones if counts.get(name)]
+            if found:
+                lines.append("  이 부팅 기록에서 확인한 항목  " + ", ".join(found))
+            if counts.get("hosted.rename_error"):
+                lines.append("  파일 교환 뒤 잠금이 남았습니다. XNU와 설치본의 Sandbox 알림 규약을 확인하세요.")
+            if counts.get("hosted.sandbox_error"):
+                lines.append("  Sandbox 초기화에 실패했습니다. 설치본과 보안 확장 빌드를 대조하세요.")
+            if counts.get("hosted.recovery_tmpfs_error"):
+                lines.append("  복구용 커널 모음에 tmpfs가 없습니다. 대상 빌드의 확장 목록을 확인하세요.")
+            if counts.get("hosted.pm_abort"):
+                lines.append("  절전 준비를 취소했습니다. CPU 정지와 디스크·그래픽 요청 대기 여부를 확인하세요.")
+            if counts.get("hosted.gpu_context"):
+                lines.append("  XNU에서 Venus 그래픽 컨텍스트를 만들었습니다. 앱의 Metal 가속은 별도 검사 대상입니다.")
+            if counts.get("hosted.wifi") and not counts.get("hosted.wifi_scan"):
+                lines.append("  Wi-Fi 채널 정보를 받았습니다. 주변망 검색과 연결 성공은 확인되지 않았습니다.")
+            if counts.get("hosted.hci") and not counts.get("hosted.hci_rx"):
+                lines.append("  가상 HCI 전송 경로를 열었습니다. macOS의 BLE 통신은 확인되지 않았습니다.")
         if counts.get("efi.handoff") and not counts.get("xnu.darwin"):
             lines.append("  EFI 인계 후 Darwin 배너가 없습니다. 가상 CPU와 초기 커널 실행부터 확인하세요.")
         if counts.get("venus.fki_done") and counts.get("venus.fki_msl")==3:
