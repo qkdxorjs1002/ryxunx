@@ -154,6 +154,8 @@ def report(mode, log):
         print("RX VERIFIED hosted Wi-Fi scan via IO80211")
     if boot.get("wifi_echo"):
         print("RX VERIFIED hosted WPA2 station with ICMP echo")
+    if boot.get("wifi_rejoin"):
+        print("RX VERIFIED hosted WPA2 reconnect with two separate ICMP exchanges")
     if boot.get("hci_advertising"):
         print("RX VERIFIED hosted LE advertising transport to FKI")
     if boot.get("att_peer"):

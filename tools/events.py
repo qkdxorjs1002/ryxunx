@@ -423,6 +423,10 @@ def hosted_observations(data, mode):
             re.search(_XNU+r"XnuWiFi: the join is over: status 0, reason 0, 0x0$",data,re.M) and
             "\nRX VERIFIED hosted WPA2 peer authorized\n" in data and
             "\nRX VERIFIED hosted WPA2 ARP and ICMP replies=3\n" in data)
+        # Kernel serial and peripheral serial are appended separately.
+        # Require a full off/on cycle in XNU and two distinct exchanges
+        # separated by loss of association at the virtual access point.
+        result["wifi_rejoin"] = bool(result["wifi_echo"] and _wifi_rejoined(data))
         result["hci_advertising"] = bool(result["overlay"] and all(event in data for event in (
             "\nRX LINK virtual BLE advertiser ready\n","\nRX HCI controller received first frame\n",
             "\nRX HCI sent first controller frame to FKI\n","\nRX HCI relayed LE advertising report to FKI\n")))
@@ -441,6 +445,21 @@ def hosted_observations(data, mode):
                 result["resume_"+kind] = bool(result["recovery_input"] and
                     _resumed(data[pos:],kind))
     return result
+
+
+def _wifi_rejoined(data):
+    ok = "the join is over: status 0, reason 0, 0x0"
+    client = re.findall(_XNU+r"XnuWiFi: (macOS joins a network|macOS turns Wi-Fi (?:on|off)|"
+                        r"the join is over: .{1,90})$", data, re.M)
+    peer = re.findall(r"^RX (VERIFIED hosted WPA2 peer authorized|LINK hosted WPA2 peer disconnected|"
+                      r"VERIFIED hosted WPA2 ARP and ICMP replies=3)$",data,re.M)
+    join = "macOS joins a network"
+    begin = "VERIFIED hosted WPA2 peer authorized"
+    echo = "VERIFIED hosted WPA2 ARP and ICMP replies=3"
+    def contains(events, sequence):
+        return any(events[i:i+len(sequence)] == sequence for i in range(len(events)-len(sequence)+1))
+    return (contains(client,[join,ok,"macOS turns Wi-Fi off","macOS turns Wi-Fi on",join,ok]) and
+            contains(peer,[begin,echo,"LINK hosted WPA2 peer disconnected",begin,echo]))
 
 
 def _resumed(data,kind):

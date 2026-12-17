@@ -14,6 +14,15 @@ for script in boot/*.sh host/*.sh hosted/*.sh hosted/*-init hosted/sleep-test ma
 done
 mkdir -p "$OUT"
 bash tools/fetch.sh --xnu
+if [[ -n ${RX_LAB:-} && -d $RX_LAB/intel-xnu-ref/.git && -s ${KDIR:-}/Module.symvers ]]; then
+    # Run the same GNU patch series in the same order as a fresh boot.
+    # A diff can parse in Git yet fail when applied with zero fuzz.
+    (
+        tmp=$(mktemp -d "$OUT/check-intel.XXXXXXXX")
+        trap 'rm -rf -- "$tmp"' EXIT
+        bash hosted/modules.sh "$tmp" check-patches
+    )
+fi
 python3 -m unittest discover -s tests -v
 cc -std=gnu11 -Wall -Wextra -Werror -O2 hosted/digitizer_test.c -o "$OUT/digitizer-test"
 "$OUT/digitizer-test"

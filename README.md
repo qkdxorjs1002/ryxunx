@@ -41,7 +41,7 @@ Metal의 기본 동작을 확인할 수 있습니다. 별도 개발 도구가 �
 | 저장장치 | NVMe → FKI → XnuDisk → IOStorageFamily → APFS System 볼륨과 서명 스냅샷, Image4와 루트 해시 검사 | 설치본의 반복 쓰기 및 복구 시험 |
 | AMD 부팅 | 별도 M4 Pro에서 Intel용 XNU 및 10개 장치 확장 빌드, 25G429 KDK를 사용한 65개 이미지 링크, AMD에서 BSD와 SIP 확인 | 물리 펌웨어·장치의 실제 상태 |
 | 실제 macOS | 설치본의 초기 부팅과 별도 복구판의 언어 선택, 복구 유틸리티, 터미널 | DSMOS, 로그인·Finder·Dock과 앱 실행 |
-| 네트워크 | 복구판에서 유선과 WPA2 가상망으로 각각 DHCP·양방향 ICMP, BLTH 포트에서 가상 BLE 연결·GATT 배터리 읽기와 알림·해제 | 재접속 안정성, CoreBluetooth 앱, AX210·RTL8125 |
+| 네트워크 | 유선·WPA2에서 DHCP·양방향 ICMP, Wi-Fi를 껐다 켜고 같은 AP를 선택해 재접속, BLTH에서 가상 BLE 연결·GATT 읽기와 알림·해제 | 자동 재연결, CoreBluetooth 앱, AX210·RTL8125 |
 | 전원 | 복구판의 pmset에서 75% 방전·76% 충전·75% 방전, 8 CPU에서 s2idle과 S3 연속 복귀 후 입력·배터리·미러 화면 | Apple 메뉴의 잠자기, 실제 대기 소비 전력 |
 | 그래픽 | XNU 경로의 Venus 컨텍스트, 별도 셰이더 시험에서 Radeon 890M의 4,096,000개 계산값과 BGRA 픽셀 대조 | macOS Metal 앱과 WindowServer에서 Radeon까지의 전체 경로 |
 | 화면·입력 | 두 방향의 2560×1600 논리 화면과 144 Hz 가상 모드, 1920×1080 미러, 복구 화면에서 USB 키보드, 마우스 연결·분리, 한 손가락으로 항목 선택 | 실제 HDMI, HSX0324 패널, NVTK0603 터치와 USB |

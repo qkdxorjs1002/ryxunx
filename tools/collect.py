@@ -501,6 +501,8 @@ def summary(doc):
                 lines.append("  가상 유선망에서 macOS의 ICMP 응답을 세 번 확인했습니다.")
             if boot.get("wifi_echo"):
                 lines.append("  가상 Wi-Fi에서 WPA2 연결과 macOS의 ICMP 응답을 확인했습니다.")
+                if boot.get("wifi_rejoin"):
+                    lines.append("  Wi-Fi를 껐다 켠 후 같은 시험망에서 재인증과 패킷 왕복을 확인했습니다.")
             elif boot.get("wifi_scan"):
                 lines.append("  macOS가 가상 AP를 검색했습니다. 연결 후 송수신은 아직 확인되지 않았습니다.")
             if boot.get("hci_advertising"):

@@ -27,7 +27,7 @@
  	err = fki_contig_alloc((unsigned long)mb << 20, &block);
  	if (err)
  		goto out;
-@@ -2809,5 +2813,9 @@
+@@ -2809,7 +2813,11 @@
  	err = load_kc(file, flen, slide, &end, &vstart, &hostsym, &kc_hdr);
  	if (err == -ENOENT)
  		err = load_kernel(file, flen, slide, &end, &vstart, &hostsym);
@@ -37,3 +37,5 @@
 +	err = rx_slide_got(block.va, end, slide);
  	if (err)
  		goto out;
+ 
+ 	/* after the image: the boot args, the memory map, the device tree; XNU allocates from the page after them */

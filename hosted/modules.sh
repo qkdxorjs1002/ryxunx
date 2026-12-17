@@ -34,10 +34,14 @@ patch -s -f -p1 -F 0 -d "$dest" < hosted/display-resume.patch
 patch -s -f -p1 -F 0 -d "$dest" < hosted/virtio-only.patch
 case ${2:-} in
     fxk) ;;
-    xnu86)
+    xnu86|check-patches)
         patch -s -f -p1 -F 0 -d "$dest/x86/include" < xnu/resume-abi.patch
         patch -s -f -p1 -F 0 -d "$dest" < hosted/kernel-got.patch
         patch -s -f -p1 -F 0 -d "$dest" < hosted/suspend.patch
+        if [[ $2 == check-patches ]]; then
+            echo 'RX PASS pinned x86 Linux patch sequence with zero fuzz'
+            exit 0
+        fi
         cp hosted/rx_got.h hosted/rx_suspend.h "${3:?missing ABI header}" "$dest/x86/xnu86/"
         ;;
     *) exit 2 ;;

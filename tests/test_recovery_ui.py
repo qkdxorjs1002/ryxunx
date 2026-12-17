@@ -22,6 +22,22 @@ Language Chooser[130]: show choice window
 
 
 class Scope(unittest.TestCase):
+    def test_rejoin_requires_two_associations_and_two_exchanges(self):
+        from tools.events import _wifi_rejoined
+        channel = "[  1.00] xnu: XnuWiFi: "
+        joined = (channel+"macOS joins a network\n"+
+                  channel+"the join is over: status 0, reason 0, 0x0\n")
+        switches = channel+"macOS turns Wi-Fi off\n"+channel+"macOS turns Wi-Fi on\n"
+        exchange = ("RX VERIFIED hosted WPA2 peer authorized\n"
+                    "RX VERIFIED hosted WPA2 ARP and ICMP replies=3\n")
+        down = "RX LINK hosted WPA2 peer disconnected\n"
+        trial = joined+switches+joined+exchange+down+exchange
+        self.assertTrue(_wifi_rejoined(trial))
+        for bad in (trial.replace(switches,""),trial.replace(down,""),
+                    trial.replace("status 0","status 1",1),trial.replace(exchange,"",1),
+                    trial.replace("replies=3","replies=2",1),trial.replace(joined,"",1)):
+            self.assertFalse(_wifi_rejoined(bad))
+
     def test_suspend_requires_park_resume_and_paints_in_order(self):
         from tools.events import _resumed
         trial = """start
