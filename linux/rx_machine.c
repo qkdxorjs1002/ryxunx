@@ -32,6 +32,7 @@
 #include "pe_hash.h"
 #include "rx_linked.h"
 #include "rx_tree.h"
+#include "rx_io.h"
 
 #define RX_FIXTURE 0xffffff8000100000UL
 #define RX_RO (_PAGE_PRESENT | _PAGE_ACCESSED)
@@ -60,6 +61,9 @@ static unsigned long pages;
 module_param(pages, ulong, 0444);
 static unsigned long switches;
 module_param(switches, ulong, 0444);
+static unsigned long storage_calls, storage_probes;
+module_param(storage_calls, ulong, 0444);
+module_param(storage_probes, ulong, 0444);
 static unsigned long platform_cpus;
 module_param(platform_cpus, ulong, 0444);
 static unsigned long visited_cpus;
@@ -86,6 +90,16 @@ static bool portrait;
 module_param(portrait, bool, 0444);
 static unsigned int linked_major;
 module_param(linked_major, uint, 0444);
+#if RX_HAS_MACHINE
+static unsigned int darwin_cpus, clock_checks, darwin_mask, darwin_slots;
+static unsigned long darwin_ns, darwin_tsc;
+module_param(darwin_cpus, uint, 0444);
+module_param(clock_checks, uint, 0444);
+module_param(darwin_mask, uint, 0444);
+module_param(darwin_slots, uint, 0444);
+module_param(darwin_ns, ulong, 0444);
+module_param(darwin_tsc, ulong, 0444);
+#endif
 
 /* fki_image_publish remains immutable. Only the world sees a private
  * copy of the development kernel's mutable data. All other build modes
@@ -209,9 +223,12 @@ static int build_space(struct rx_world *w)
 		if (rc)
 			return rc;
 	}
-	rc = map(w, RX_CHANNEL, w->channel.pa, RX_WRITE);
-	if (rc)
-		return rc;
+	BUILD_BUG_ON(RX_IO_PAGE != PAGE_SIZE);
+	for (i = 0; i < (1 + RX_IO_PAGES) * PAGE_SIZE; i += PAGE_SIZE) {
+		rc = map(w, RX_CHANNEL + i, w->channel.pa + i, RX_WRITE);
+		if (rc)
+			return rc;
+	}
 	if (!w->image.bytes || !PAGE_ALIGNED(w->image.bytes))
 		return -EINVAL;
 #if RX_LINKED
@@ -359,26 +376,52 @@ out:
 	return rc;
 }
 
-static int supply_disk(struct rx_boot_record *r)
+static int serve_disk(struct rx_world *w, struct rx_boot_record *r)
 {
+	struct rx_io *io = w->channel.va + RX_IO_PAGE;
+	unsigned long long session = r->session;
+	unsigned int i, phase = r->request;
 	unsigned long cookie;
 	fki_u64 bytes;
-	long n;
+	int rc = -EPROTO;
 	void *file;
 
-	/* Test VM only, fixed read-only handle and bounded LBA 1 transfer.
-	 * No path or Linux address comes from the foreign side. */
+	if ((phase != RX_REQUEST_GPT && phase != RX_REQUEST_CHECK_DISK) || !session)
+		return -EPROTO;
+	/* This VM exposes a dedicated, disposable read-only NVMe namespace.
+	 * A guest request can neither open a file nor change the target. */
 	file = fki_file_open("/dev/nvme0n1", 0, &bytes);
 	if (!file)
 		return -ENODEV;
-	cookie = fki_enter(NULL, NULL);
-	n = fki_file_rw(file, 0, r->sector, sizeof(r->sector), 512);
-	fki_leave(cookie, NULL);
+	memset(io, 0, sizeof(*io));
+	for (i = 1; i <= RX_IO_MAX_CALLS + 1; ++i) {
+		if (visit(w->ctl) || r->session != session)
+			break;
+		if (io->state == RX_IO_COMPLETE) {
+			if (i >= 4 && r->request == RX_REQUEST_FINISHED &&
+			    r->disk_size == bytes && io->sequence == i - 1) {
+				storage_probes++;
+				rc = 0;
+			}
+			break;
+		}
+		if (r->request != phase || !rx_read_request(io, session, i, bytes))
+			break;
+		if (io->op == RX_DISK_SIZE) {
+			io->result = bytes;
+		} else {
+			cookie = fki_enter(NULL, NULL);
+			io->result = fki_file_rw(file, 0, io->data, io->length, io->offset);
+			fki_leave(cookie, NULL);
+		}
+		io->state = RX_IO_REPLY;
+		storage_calls++;
+	}
+	if (rc)
+		pr_err("ryxunx: disk transaction failed step=%u status=%llu vector=%llu\n",
+		       i, w->ctl->status, w->ctl->fault_vec);
 	fki_file_close(file);
-	if (n != sizeof(r->sector))
-		return -EIO;
-	r->disk_size = bytes;
-	return 0;
+	return rc;
 }
 
 #if RX_LINKED
@@ -409,6 +452,59 @@ static int lock_tree_page(struct rx_world *w, const struct rx_boot_record *r)
 }
 #endif
 
+#if RX_HAS_MACHINE
+/* Compare XNU's own cache, package and fixed-point clock results against
+ * the current FKI thread. A 32.32 conversion drops less than one unit in
+ * its multiplier, plus less than one tick in the final product. */
+static int check_machine(const struct rx_boot_record *r, bool boot)
+{
+	unsigned int a, b, c, d, slots, smt, mask = 0;
+	unsigned int cpu = smp_processor_id();
+	u64 hz = (u64)tsc_khz * 1000;
+	u64 error_ns = (hz >> 32) + 1;
+	u64 error_ticks = (hz / NSEC_PER_SEC + 1) * (error_ns + 1) + 1;
+
+	if (cpu_data(cpu).x86_vendor != X86_VENDOR_AMD || r->family != 0x1a ||
+	    r->apic != cpu_data(cpu).topo.apicid || r->cpu_signature != cpuid_eax(1) ||
+	    r->cache_line != cpu_data(cpu).x86_clflush_size ||
+	    /* CPU_SUBTYPE_X86_ARCH1 or CPU_SUBTYPE_X86_64_H. */
+	    (r->cpu_subtype != 4 && r->cpu_subtype != 8))
+		return -EPROTO;
+	cpuid(0x80000008, &a, &b, &c, &d);
+	slots = (c >> 12) & 15;
+	slots = slots ? 1U << slots : roundup_pow_of_two((c & 255) + 1);
+	if (r->addressable_threads != (c & 255) + 1 || r->thread_slots != slots)
+		return -EPROTO;
+	cpuid(0x8000001e, &a, &b, &c, &d);
+	smt = 1 + ((b >> 8) & 255);
+	if (r->addressable_cores * smt != r->addressable_threads ||
+	    r->core_slots * smt != slots)
+		return -EPROTO;
+	cpuid_count(7, 0, &a, &b, &c, &d);
+	if (b & BIT(16)) {
+		cpuid_count(0xd, 5, &a, &mask, &c, &d);
+		if (a != 64 || !mask)
+			return -EPROTO;
+	}
+	if (r->xsave_mask != mask || r->observed_tsc != hz ||
+	    r->frequency != NSEC_PER_SEC || r->darwin_ns > NSEC_PER_SEC ||
+	    NSEC_PER_SEC - r->darwin_ns > error_ns ||
+	    r->darwin_tsc > hz + error_ticks || r->darwin_tsc < hz - error_ticks)
+		return -ERANGE;
+	if (clock_checks && (r->darwin_ns != darwin_ns || r->darwin_tsc != darwin_tsc ||
+			     mask != darwin_mask || slots != darwin_slots))
+		return -ESTALE;
+	darwin_ns = r->darwin_ns;
+	darwin_tsc = r->darwin_tsc;
+	darwin_slots = slots;
+	darwin_mask = mask;
+	clock_checks++;
+	if (boot)
+		darwin_cpus++;
+	return 0;
+}
+#endif
+
 static long verify_platform(void *arg)
 {
 	struct rx_world *w = arg;
@@ -424,6 +520,7 @@ static long verify_platform(void *arg)
 	r->draw_console = RX_HAS_CONSOLE && (visited_cpus + 1 == r->expected_cpus);
 	r->session = get_random_u64() | 1ULL;
 	r->expected_tsc = (u64)tsc_khz * 1000;
+	r->frequency = fki_counter_frequency();
 	r->expected_abi = fki_version();
 	r->expected_image = w->image.bytes;
 	if (rx_flatten(r))
@@ -448,6 +545,14 @@ static long verify_platform(void *arg)
 	    r->video_width != 2560 || r->video_height != 1600 || r->portrait != portrait)
 		return -EPROTO;
 	linked_major = r->darwin;
+#if RX_HAS_MACHINE
+	if (check_machine(r, true)) {
+		pr_err("ryxunx: CPU validation failed cpu=%u subtype=%u line=%u slots=%u mask=%u ns=%llu tsc=%llu\n",
+		       cpu, r->cpu_subtype, r->cache_line, r->thread_slots, r->xsave_mask,
+		       r->darwin_ns, r->darwin_tsc);
+		return -EPROTO;
+	}
+#endif
 #endif
 	/* The guest yields before each host operation. FKI can sleep here
 	 * because visit() has restored Linux's stack, tables and interrupts. */
@@ -459,7 +564,7 @@ static long verify_platform(void *arg)
 		return -EIO;
 	if (visit(w->ctl) || r->request != RX_REQUEST_GPT)
 		return -EPROTO;
-	if (supply_disk(r) || visit(w->ctl) || r->request != RX_REQUEST_FINISHED ||
+	if (serve_disk(w, r) || r->request != RX_REQUEST_FINISHED ||
 	    (r->draw_console && r->console_frames != 1))
 		return -EIO;
 	last_usable = r->last_usable;
@@ -601,10 +706,14 @@ static long advance_power(void *arg)
 	r->request = resume ? RX_REQUEST_WAKE : RX_REQUEST_PARK;
 	if (visit(w->ctl))
 		return -EIO;
+#if RX_HAS_MACHINE
+	if (check_machine(r, false))
+		return -EPROTO;
+#endif
 	if (!resume)
 		return r->request == RX_REQUEST_PARKED ? 0 : -EPROTO;
-	if (r->request != RX_REQUEST_CHECK_DISK || supply_disk(r) ||
-	    visit(w->ctl) || r->request != RX_REQUEST_FINISHED ||
+	if (r->request != RX_REQUEST_CHECK_DISK || serve_disk(w, r) ||
+	    r->request != RX_REQUEST_FINISHED ||
 	    r->wake_count != sleep_cycles + 1 || last_usable != r->last_usable ||
 	    (RX_HAS_CONSOLE && r->console_frames != r->wake_count + 1))
 		return -EIO;
@@ -698,7 +807,7 @@ static int __init rx_machine_init(void)
 	if (!rc)
 		rc = prepare_image(w);
 	if (!rc)
-		rc = fki_contig_alloc(PAGE_SIZE, &w->channel);
+		rc = fki_contig_alloc((1 + RX_IO_PAGES) * PAGE_SIZE, &w->channel);
 	if (!rc)
 		rc = build_space(w);
 	if (!rc) {

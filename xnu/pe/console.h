@@ -54,6 +54,11 @@ static int display_platform(struct rx_boot_record *r)
             print_line(688, 3, gray, "Storage           ", (int)(r->disk_size>>20), " MiB  /  NVMe GPT") ||
             print_line(1180, 2, gray, "Development test   /   Kernel platform only", -1, ""))
             return -1;
+#if RX_HAS_MACHINE
+        if (print_line(1012, 3, gray, "Darwin clock      ",
+                       (int)r->darwin_ns, " ns per TSC second"))
+            return -1;
+#endif
     }
     const char *source = r->power.online < 0 ? "unknown        " :
         !r->power.online ? "on battery     " :

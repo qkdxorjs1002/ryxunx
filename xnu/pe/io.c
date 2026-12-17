@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: APSL-2.0
+/* The caller sees synchronous linux64 requests. The Linux side receives
+ * only a checked, fixed-width request and one bounded bounce buffer. */
+#include <stdint.h>
+#include <stddef.h>
+#include "io.h"
+#include "rx_linked.h"
+#include "../ryxunx_io.h"
+_Static_assert(RX_IO_LIMIT == RX_IO_BYTES, "bounce window size");
+_Static_assert(RX_IO_GATE == RX_PLATFORM + RX_PLATFORM_TEXT - RX_IO_PAGE, "service page");
+
+_Static_assert(LINUX64_ABI_VERSION == 8, "review LINUX64 call protocol");
+_Static_assert((int)LINUX64_CALL_DISK_RW == RX_DISK_RW &&
+               (int)LINUX64_CALL_DISK_SIZE == RX_DISK_SIZE &&
+               (int)LINUX64_CALL_DISK_SYNC == RX_DISK_SYNC, "disk call numbers");
+struct rx_context {
+    uintptr_t parent, child;
+    struct rx_io *wire;
+    struct rx_boot_record *record;
+    uint64_t session, sequence;
+    unsigned int phase;
+};
+_Static_assert(offsetof(struct rx_context, child) == 8, "cooperative stack layout");
+extern int rx_coop_step(struct rx_context *);
+extern void rx_coop_yield(struct rx_context *);
+static struct rx_context ctx;
+
+static long issue(unsigned int op, uint64_t pos, uint64_t size)
+{
+    struct rx_io *w = ctx.wire;
+    uint64_t seq = ++ctx.sequence;
+    if (!ctx.parent || seq > RX_IO_MAX_CALLS || size > RX_IO_BYTES)
+        return -1;
+    w->version = RX_IO_VERSION;
+    w->op = op;
+    w->write = 0;
+    w->offset = pos;
+    w->length = size;
+    w->sequence = seq;
+    w->session = ctx.session;
+    w->reserved = w->result = 0;
+    w->state = RX_IO_WAIT;
+    rx_coop_yield(&ctx);
+    if (w->state != RX_IO_REPLY || w->op != op || w->version != RX_IO_VERSION ||
+        w->write || w->offset != pos || w->length != size || w->sequence != seq ||
+        w->session != ctx.session || w->reserved || w->result < 0)
+        return -1;
+    return w->result;
+}
+
+/* XnuDisk probes the two possible block sizes with 8-byte reads. Keep the
+ * FKI transport sector-aligned without forcing that restriction on IOKit. */
+static long disk_bytes(void *buffer, uint64_t size, uint64_t offset)
+{
+    if (!buffer || !size || size > RX_IO_BYTES || offset > UINT64_MAX - size)
+        return -1;
+    uint64_t done = 0;
+    while (done < size) {
+        uint64_t start = offset + done;
+        unsigned int skip = start & 511;
+        unsigned int part = size - done;
+        if (part > RX_IO_BYTES - skip) part = RX_IO_BYTES - skip;
+        unsigned int transfer = (part+skip+511)&~511U;
+        if (issue(LINUX64_CALL_DISK_RW,start-skip,transfer) != transfer) return -1;
+        for (unsigned int i=0; i<part; ++i)
+            ((unsigned char *)buffer)[done+i] = ctx.wire->data[skip+i];
+        done += part;
+    }
+    return (long)done;
+}
+
+/* All arguments are guest pointers. Only issue() can yield to the Linux
+ * request loop and it serializes numbers into the shared window. */
+__attribute__((section(".hostcall"),used,noinline))
+int rx_io_gate(unsigned int op, void *request)
+{
+    if (!ctx.parent || !ctx.wire || !request) return -1;
+    switch (op) {
+    case LINUX64_CALL_DISK_SIZE: {
+        long size = issue(op,0,0);
+        if (size <= 0) return -1;
+        *(uint64_t *)request = (uint64_t)size;
+        return 0;
+    }
+    case LINUX64_CALL_DISK_RW: {
+        struct linux64_rw_req *q = request;
+        if (q->write) q->result = -30; /* read-only VM drive */
+        else q->result = disk_bytes(q->buf,q->len,q->off);
+        return 0;
+    }
+    default:
+        return -1;
+    }
+}
+
+static long disk_read(void *buffer, uint64_t size, uint64_t offset)
+{
+#if RX_HAS_IO
+    return ((__typeof__(&linux64_disk_rw))RX_XNU_linux64_disk_rw)(0,buffer,size,offset);
+#else
+    return disk_bytes(buffer,size,offset);
+#endif
+}
+
+static uint32_t word(const unsigned char *data)
+{
+    uint32_t value;
+    __builtin_memcpy(&value,data,sizeof(value));
+    return value;
+}
+
+static uint64_t quad(const unsigned char *data)
+{
+    uint64_t value;
+    __builtin_memcpy(&value,data,sizeof(value));
+    return value;
+}
+
+static uint32_t crc_update(uint32_t crc, const unsigned char *data, unsigned int length)
+{
+    for (unsigned int i=0; i<length; ++i) {
+        crc ^= data[i];
+        for (unsigned bit=0; bit<8; ++bit)
+            crc = (crc>>1) ^ (0xedb88320U & -(crc&1));
+    }
+    return crc;
+}
+
+static int good_header(const unsigned char *h, uint64_t here, uint64_t other)
+{
+    static const unsigned char magic[8] = {'E','F','I',' ','P','A','R','T'};
+    static const unsigned char zero[4] = {};
+    for (unsigned i=0; i<8; i++)
+        if (h[i]!=magic[i]) return 0;
+    unsigned int length = word(h+12);
+    if (length < 92 || length > 512 || word(h+8) != 65536 || word(h+20) ||
+        quad(h+24) != here || quad(h+32) != other)
+        return 0;
+    uint32_t crc = crc_update(~0U,h,16);
+    crc = crc_update(crc,zero,4);
+    return ~crc_update(crc,h+20,length-20) == word(h+16);
+}
+
+static int table_crc(uint64_t lba, unsigned int bytes, uint32_t expected)
+{
+    unsigned char block[RX_IO_BYTES];
+    uint32_t crc = ~0U;
+    while (bytes) {
+        unsigned part = bytes > RX_IO_BYTES ? RX_IO_BYTES : bytes;
+        unsigned transfer = (part+511) & ~511U;
+        if (disk_read(block,transfer,lba*512) != transfer) return -1;
+        crc = crc_update(crc,block,part);
+        bytes -= part;
+        lba += transfer/512;
+    }
+    return ~crc == expected ? 0 : -1;
+}
+
+/* The child stack stays in the measured PE and is resumed by rx_coop_step.
+ * Validate both GPT headers, the disk identity and both partition arrays
+ * before exposing the primary header to the rest of the platform. */
+static int disk_probe(struct rx_context *active)
+{
+    struct rx_boot_record *r = active->record;
+#if RX_HAS_IO
+    long size = (long)((__typeof__(&linux64_disk_size))RX_XNU_linux64_disk_size)();
+#else
+    long size = issue(LINUX64_CALL_DISK_SIZE,0,0);
+#endif
+    if (size < 68*512 || (size & 511)) return 50;
+    uint64_t last = ((uint64_t)size>>9)-1;
+    unsigned char h[512], backup[512];
+    if (disk_read(h,sizeof(h),512) != sizeof(h) ||
+        disk_read(backup,sizeof(backup),last*512) != sizeof(backup)) return 51;
+    if (!good_header(h,1,last) || !good_header(backup,last,1)) return 52;
+    for (unsigned i=40; i<92; ++i)
+        if ((i<72 || i>=80) && h[i] != backup[i]) return 53;
+    uint32_t count = word(h+80), stride = word(h+84);
+    if (!count || (stride != 128 && stride != 256 && stride != 512) ||
+        count > (128U<<10)/stride) return 54;
+    uint32_t bytes = count*stride, blocks = (bytes+511)/512;
+    if (2*blocks+3 >= last || quad(h+72)!=2 || quad(backup+72)!=last-blocks ||
+        quad(h+40)<2+blocks || quad(h+48)>=last-blocks || quad(h+40)>quad(h+48))
+        return 55;
+    if (table_crc(2,bytes,word(h+88)) || table_crc(last-blocks,bytes,word(h+88)))
+        return 56;
+    /* The lab disk uses 512-byte sectors. Check both unaligned-length
+     * XnuDisk probes using the driver interface, not the header copy. */
+    unsigned char a[8], b[8];
+    if (disk_read(a,8,4096) != 8 || disk_read(b,8,512) != 8 ||
+        quad(b) != quad(h) || quad(a) == quad(h)) return 63;
+    r->disk_size = size;
+    for (unsigned i=0; i<sizeof(h); ++i) r->sector[i] = h[i];
+    return 0;
+}
+
+int rx_disk_job(struct rx_context *active)
+{
+#if RX_HAS_IO
+    int (*activate)(unsigned int,unsigned int) = (void *)RX_XNU_rx_fki_io_activate;
+    if (activate(LINUX64_ABI_VERSION,1)) return 61;
+#endif
+    int rc = disk_probe(active);
+#if RX_HAS_IO
+    if (activate(LINUX64_ABI_VERSION,0)) return 62;
+#endif
+    return rc;
+}
+
+int rx_disk_step(struct rx_boot_record *r, struct rx_io *io)
+{
+    if (!r || !io || !r->session ||
+        (r->request != RX_REQUEST_GPT && r->request != RX_REQUEST_CHECK_DISK)) return 57;
+    if (ctx.child) {
+        if (io != ctx.wire || r != ctx.record || r->request != ctx.phase ||
+            r->session != ctx.session || io->state != RX_IO_REPLY) return 58;
+    } else {
+        if (io->state != RX_IO_IDLE) return 59;
+        ctx.session = r->session;
+        ctx.record = r;
+        ctx.wire = io;
+        ctx.sequence = 0;
+        ctx.phase = r->request;
+    }
+    int status = rx_coop_step(&ctx);
+    if (ctx.child)
+        return io->state == RX_IO_WAIT && !status ? 0 : 60;
+    io->state = RX_IO_COMPLETE;
+    ctx.record = NULL;
+    ctx.wire = NULL;
+    return status;
+}

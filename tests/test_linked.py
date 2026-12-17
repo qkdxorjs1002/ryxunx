@@ -16,7 +16,7 @@ TEXT = m.VM+0x200000
 CONST = TEXT+3*P
 
 
-def kernel():
+def kernel(**extras):
     data = bytearray(7*P)
     commands = []
 
@@ -41,6 +41,7 @@ def kernel():
     names = {n:TEXT+P+8*i for i,n in enumerate(linked.FUNCTIONS)}
     names.update({n:CONST+8*i for i,n in enumerate(linked.LATE)})
     names["version_major"] = TEXT+P+2048
+    names.update(extras)
     strings = bytearray(b"\0")
     for i,(key, addr) in enumerate(names.items()):
         struct.pack_into("<IBBHQ",data,6*P+i*16,len(strings),15,1,0,addr)
@@ -100,6 +101,39 @@ class DevelopmentBoot(unittest.TestCase):
         self.assertEqual(stage[2*P:TEXT-HIB],bytes(TEXT-HIB-2*P))
         with self.assertRaises(ValueError):
             linked.header(self.path,"0"*64)
+
+    def test_machine_requires_both_distinct_text_symbols(self):
+        cpu = TEXT+P+256
+        clock = TEXT+P+320
+        self.assertIn("RX_HAS_MACHINE 0", linked.header(self.path,digest(self.image)))
+        good = kernel(rx_fki_cpu_init=cpu,rx_fki_clock_init=clock)
+        self.path.write_bytes(good)
+        hdr = linked.header(self.path,digest(good))
+        self.assertIn("RX_HAS_MACHINE 1",hdr)
+        self.assertIn(f"RX_XNU_rx_fki_clock_init {clock:#x}ULL",hdr)
+        for invalid in (kernel(rx_fki_cpu_init=cpu), kernel(rx_fki_clock_init=clock),
+                        kernel(rx_fki_cpu_init=cpu,rx_fki_clock_init=cpu),
+                        kernel(rx_fki_cpu_init=CONST,rx_fki_clock_init=clock),
+                        kernel(rx_fki_cpu_init=TEXT+P,rx_fki_clock_init=clock)):
+            self.path.write_bytes(invalid)
+            with self.assertRaisesRegex(ValueError,"machine entry"):
+                linked.header(self.path,digest(invalid))
+
+    def test_io_calls_must_be_a_complete_group(self):
+        entries = {name[1:]:TEXT+P+128+8*i
+                   for i,name in enumerate(linked.MACHINE+linked.SERVICES)}
+        image = kernel(**entries)
+        self.path.write_bytes(image)
+        self.assertIn("RX_HAS_IO 1",linked.header(self.path,digest(image)))
+        for symbol in linked.SERVICES:
+            partial = entries.copy()
+            del partial[symbol[1:]]
+            image = kernel(**partial)
+            self.path.write_bytes(image)
+            with self.assertRaisesRegex(ValueError, "XNU I/O entry"):
+                linked.header(self.path,digest(image))
+        declared = (Path(__file__).resolve().parents[1]/"xnu/hosted-io.exports").read_text()
+        self.assertEqual(set(linked.SERVICES[1:]),set(declared.splitlines()))
 
     def test_wrong_cpu_entry_layout_and_writable_code(self):
         for location,fmt,value in [(4,"I",0x100000c),(12,"I",m.FILESET),

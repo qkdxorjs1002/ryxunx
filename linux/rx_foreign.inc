@@ -3,6 +3,7 @@
  * read a single mapped data page. No indirect jump to staged data, no
  * host API calls, no Linux addresses in the request. See rx_mailbox. */
 #include "fki_boot.h"
+#include "rx_io.h"
     movq 0x800(%rdi), %r8
     movq %cr3, %rax
     movq %rax, 32(%r8)
@@ -10,6 +11,7 @@
     jne .Lrx_page
     /* Fixed guest address, backed only by this build's measured PE image. */
     leaq RX_BOOT_SLOT(%r8), %rdi
+    leaq RX_IO_PAGE(%r8), %rsi
     movabsq $RX_PLATFORM, %rax
     CALL_NOSPEC rax
     jmp .Lrx_done

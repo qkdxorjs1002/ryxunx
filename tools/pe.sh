@@ -30,19 +30,24 @@ PY
 flags=(-std=gnu11 -O2 -m64 -mno-red-zone -mgeneral-regs-only -fpie -ffreestanding
        -fno-stack-protector -fno-builtin -fno-asynchronous-unwind-tables
        -ffunction-sections -fdata-sections -fcf-protection=branch -Wall -Werror
-       -I"$pe" -Ixnu/pe -Ilinux -I"$XNU_SRC/pexpert")
+       -I"$pe" -Ixnu/pe -Ilinux -I"$XNU_SRC/pexpert" -Iupstream/xnu-patches/include)
 cc "${flags[@]}" -c "$pe/device_tree.c" -o "$pe/device_tree.o"
 cc "${flags[@]}" -c xnu/pe/start.c -o "$pe/start.o"
+cc "${flags[@]}" -fstack-usage -c xnu/pe/io.c -o "$pe/io.o"
+cc -m64 -c xnu/pe/cooperate.S -o "$pe/cooperate.o"
 ld -m elf_x86_64 --gc-sections --no-undefined -T xnu/pe/layout.ld \
-   "$pe/start.o" "$pe/device_tree.o" -o "$pe/platform.elf"
+   "$pe/start.o" "$pe/device_tree.o" "$pe/io.o" "$pe/cooperate.o" -o "$pe/platform.elf"
 nm "$pe/platform.elf" | grep -E ' (rx_platform_start|SecureDTInit|SecureDTLookupEntry|SecureDTGetProperty)$'
+if grep -qx '#define RX_HAS_IO 1' "$pe/rx_linked.h"; then
+    nm "$pe/platform.elf" | grep -qx 'ffffff8100103000 T rx_io_gate'
+fi
 test -z "$(nm -u "$pe/platform.elf")"
 objcopy -O binary "$pe/platform.elf" "$pe/platform.bin"
 python3 - "$pe/platform.bin" "$OUT/modules/pe_hash.h" <<'PY'
 import hashlib, sys
 from pathlib import Path
 image=Path(sys.argv[1]).read_bytes()
-if len(image)>20480 or image[:4]!=bytes.fromhex("f30f1efa"):
+if len(image)>28672 or image[:4]!=bytes.fromhex("f30f1efa"):
     raise SystemExit("Invalid fixed guest entry")
 checksum=hashlib.sha256(image).digest()
 Path(sys.argv[2]).write_text("#define RX_PE_BYTES %d\n#define RX_PE_SHA256 {%s}\n" %

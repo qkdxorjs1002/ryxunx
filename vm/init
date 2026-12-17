@@ -128,11 +128,39 @@ usb_devices() {
     done
 }
 
+check_storage() {
+    dir=/sys/module/rx_machine_test/parameters
+    probes=$(cat "$dir/storage_probes")
+    calls=$(cat "$dir/storage_calls")
+    test "$probes" -eq "$((cpus+$1))"
+    test "$calls" -eq "$((13*probes))"
+    echo "RX PASS FKI disk GPT=primary+backup probes=$probes calls=$calls wake=$1"
+}
+
+check_clock() {
+    test -e /machine-enabled || return 0
+    dir=/sys/module/rx_machine_test/parameters
+    test "$(cat "$dir/darwin_cpus")" -eq "$cpus"
+    reads=$(cat "$dir/clock_checks")
+    test "$reads" -eq "$((cpus+2*$1))"
+    slots=$(cat "$dir/darwin_slots")
+    mask=$(cat "$dir/darwin_mask")
+    ns=$(cat "$dir/darwin_ns")
+    ticks=$(cat "$dir/darwin_tsc")
+    test "$slots" -ge "$cpus"
+    test "$ns" -ge 999999976
+    test "$ns" -le 1000000000
+    test "$ticks" -gt 0
+    echo "RX PASS Darwin machine cpus=$cpus slots=$slots mask=$mask ns=$ns ticks=$ticks checks=$reads wake=$1"
+}
+
 resume_check() {
     expected=$1
     mode=$2
     test "$(cat /sys/module/rx_machine_test/parameters/sleep_cycles)" = "$expected"
     test "$(cat /sys/module/rx_machine_test/parameters/pm_failures)" = 0
+    check_clock "$expected"
+    check_storage "$expected"
     /xsave-test
     params=/sys/module/rx_machine_test/parameters
     level=$(cat "$params/pack_percent")
@@ -205,10 +233,12 @@ for i in 1 2; do
     test "$cpus" -eq "$(grep -c '^processor' /proc/cpuinfo)"
     test "$visited" -eq "$cpus"
     echo "RX PASS XNU SecureDT cpus=$cpus tested=$visited amd-family=$family"
+    check_storage 0
     major=$(cat /sys/module/rx_machine_test/parameters/linked_major)
     if test -e /linked; then
         test "$major" -eq 25
         echo "RX PASS linked Darwin=$major PE_init_platform+bootargs+console+SecureDT cpus=$visited portrait=$portrait"
+        check_clock 0
         echo "ryxunx   /   Darwin $major platform initialized by Linux   /   $visited CPUs" > /dev/tty1
     else
         test "$major" -eq 0

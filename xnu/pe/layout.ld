@@ -11,11 +11,14 @@ SECTIONS {
         KEEP(*(.text.entry))
         *(.text .text.*)
     } :text
-    ASSERT(SIZEOF(.text) <= 8192, "XNU early platform text too large")
-    . = 0xffffff8100102000;
+    ASSERT(SIZEOF(.text) <= 12288, "XNU early platform text too large")
+    . = 0xffffff8100103000;
+    .hostcall : { KEEP(*(.hostcall)) } :text
+    ASSERT(SIZEOF(.hostcall) <= 4096, "I/O entry crosses executable page")
+    . = 0xffffff8100104000;
     .rodata : { *(.rodata .rodata.*) } :constants
     ASSERT(SIZEOF(.rodata) <= 4096, "XNU early platform constants too large")
-    . = 0xffffff8100103000;
+    . = 0xffffff8100105000;
     .data : {
         BYTE(0)
         *(.data .data.*)

@@ -5,6 +5,7 @@
 #include "abi.h"
 #include "device_tree.h"
 #include "fki_boot.h"
+#include "io.h"
 #include "../ryxunx_amd.h"
 #include <cpuid.h>
 #include "rx_linked.h"
@@ -104,6 +105,9 @@ static int restore_state(struct rx_boot_record *r) {
     unsigned long long tsc;
 #if RX_LINKED
     if (linked_platform(r, 0)) return 25;
+#if RX_HAS_MACHINE
+    if (topology(r) || linked_machine(r)) return 44;
+#endif
 #endif
     if (!saved.session || saved.session != r->session ||
         saved.wakes != r->wake_count || r->ticks < saved.ticks ||
@@ -166,7 +170,7 @@ static int probe_disk(struct rx_boot_record *r) {
 }
 
 __attribute__((section(".text.entry")))
-int rx_platform_start(struct rx_boot_record *r) {
+int rx_platform_start(struct rx_boot_record *r, struct rx_io *io) {
     if (!r || r->version!=RX_BOOT_VERSION || !r->length ||
         r->length>sizeof(r->tree)) return 1;
     if (r->request == RX_REQUEST_PARK || r->request == RX_REQUEST_WAKE)
@@ -176,8 +180,11 @@ int rx_platform_start(struct rx_boot_record *r) {
         saved.phase = r->request = RX_REQUEST_GPT;
         return 0;
     }
-    if (r->request == RX_REQUEST_GPT || r->request == RX_REQUEST_CHECK_DISK)
+    if (r->request == RX_REQUEST_GPT || r->request == RX_REQUEST_CHECK_DISK) {
+        int rc = rx_disk_step(r,io);
+        if (rc || io->state != RX_IO_COMPLETE) return rc;
         return probe_disk(r);
+    }
     if (r->request != RX_REQUEST_BEGIN || saved.phase == RX_REQUEST_PARKED ||
         saved.phase == RX_REQUEST_CHECK_DISK) return 8;
     saved.session = 0;
@@ -199,6 +206,10 @@ int rx_platform_start(struct rx_boot_record *r) {
         r->expected_tsc!=r->observed_tsc || r->expected_image!=r->observed_image)
         return 3;
     if (topology(r)) return 4;
+#if RX_HAS_MACHINE
+    status = linked_machine(r);
+    if (status) return status;
+#endif
     saved.phase = r->request = RX_REQUEST_POWER;
     return 0;
 }

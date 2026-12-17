@@ -180,6 +180,23 @@ class TestReport(unittest.TestCase):
         self.assertEqual(result["counts"], {"mac.raster_error":1,"mac.raster":1})
         self.assertEqual(result["first_issue"]["event"], "mac.raster_error")
 
+    def test_darwin_cpu_and_clock_checks(self):
+        result = classify(
+            "RX PASS Darwin machine cpus=24 slots=32 mask=832 ns=999999999 "
+            "ticks=1996000000 checks=28 wake=2\n"
+            "ryxunx: CPU validation failed " + PRIVATE)
+        self.assertEqual(result["counts"], {"linux.xnu_machine":1,"linux.xnu_machine_error":1})
+        self.assertEqual(result["measurements"], {"darwin_cpu_slots":32,"darwin_opmask":832,
+                                                  "darwin_one_second_ns":999999999})
+        self.assertNotIn(PRIVATE, str(result))
+
+    def test_gpt_errors_and_counts(self):
+        result = classify("RX PASS FKI disk GPT=primary+backup probes=26 calls=338 wake=2\n"
+                          "ryxunx: disk transaction failed step=2 " + PRIVATE)
+        self.assertEqual(result["counts"], {"linux.fki_gpt":1, "linux.fki_disk_error":1})
+        self.assertEqual(result["first_issue"]["line"], 2)
+        self.assertNotIn(PRIVATE, str(result))
+
     def test_power_and_console_events(self):
         data = "\n".join((
             "RX PASS FKI battery=76% ac=1 charging=1 uv=11850000",

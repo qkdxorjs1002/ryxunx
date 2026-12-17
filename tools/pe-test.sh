@@ -14,5 +14,8 @@ if python3 vm/testdisk.py "$temp/disk.raw" 2>/dev/null; then
 fi
 cc -std=gnu11 -Wall -Wextra -Werror linux/tree_fixture.c -o "$temp/tree"
 cc -std=gnu11 -Wall -Wextra -Werror -Ilinux -Wl,--gc-sections -pie \
-    xnu/pe/test.c "$pe/start.o" "$pe/device_tree.o" -o "$temp/read"
+    xnu/pe/test.c "$pe/start.o" "$pe/device_tree.o" "$pe/io.o" "$pe/cooperate.o" -o "$temp/read"
 "$temp/tree" | "$temp/read" "$temp/disk.raw"
+cc -std=gnu11 -Wall -Wextra -Werror -Ilinux -I xnu/pe \
+    xnu/pe/io_test.c "$pe/io.o" "$pe/cooperate.o" -o "$temp/io"
+"$temp/io" "$temp/disk.raw"

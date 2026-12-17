@@ -32,6 +32,9 @@ if [[ -n ${XNU_IMAGE:-} ]]; then
         if grep -Fqx '#define RX_HAS_CONSOLE 1' "$OUT/modules/rx_linked.h"; then
             touch "$stage/console-enabled"
         fi
+        if grep -Fqx '#define RX_HAS_MACHINE 1' "$OUT/modules/rx_linked.h"; then
+            touch "$stage/machine-enabled"
+        fi
     fi
     echo 'Private VM image includes a local XNU kernel. Do not distribute.'
 fi

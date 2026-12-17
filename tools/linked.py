@@ -18,6 +18,10 @@ FUNCTIONS = ("PE_init_platform", "PE_boot_args", "PE_parse_boot_argn",
              "SecureDTLookupEntry", "SecureDTGetProperty", "PE_current_console")
 LATE = {"DTRootNode":8, "DTSize":8, "DTEnd":8, "DTInitialized":4}
 DATA = ("version_major", *LATE)
+MACHINE = ("_rx_fki_cpu_init", "_rx_fki_clock_init")
+SERVICES = ("_rx_fki_io_activate", "_linux64_disk_rw", "_linux64_disk_size",
+            "_linux64_disk_sync", "_linux64_input_read", "_linux64_net_recv",
+            "_linux64_net_send")
 ALIAS = VM + 0x1a000000
 
 
@@ -81,13 +85,23 @@ def header(path, expected):
     required = {"_"+n for n in FUNCTIONS+DATA}
     table = {}
     for name, address in symbols(path):
-        if name in required or name == "_rx_fki_console_write":
+        if name in required or name == "_rx_fki_console_write" or name in MACHINE + SERVICES:
             check(name not in table, "ambiguous kernel entry")
             table[name] = address
     check(required <= set(table), "missing platform symbols")
     check(all(first <= table["_"+name] < end for name in FUNCTIONS), "unexpected PE entry")
     console = table.get("_rx_fki_console_write")
     check(console is None or first <= console < end, "unexpected XNU console entry")
+    machine = [table[n] for n in MACHINE if n in table]
+    if machine:
+        check(len(set(machine)) == len(MACHINE) and
+              all(first <= a < end and list(table.values()).count(a) == 1 for a in machine),
+              "incomplete or invalid XNU machine entry")
+    services = [table[n] for n in SERVICES if n in table]
+    if services:
+        check(machine and len(set(services)) == len(SERVICES) and
+              all(first <= a < end and list(table.values()).count(a) == 1 for a in services),
+              "incomplete or invalid XNU I/O entry")
     page = table["_DTRootNode"] & -PAGE
     check(const.addr <= page and page + PAGE <= const.addr + const.span and const.perm == 1,
           "unexpected late-read-only segment")
@@ -106,6 +120,8 @@ def header(path, expected):
                "TREE_ALIAS":ALIAS, "LATE":page, **{k[1:]:v for k,v in table.items()}}
     return ("#define RX_LINKED 1\n#define RX_STAGED_SHA256 {" + digest + "}\n" +
             f"#define RX_HAS_CONSOLE {int(console is not None)}\n" +
+            f"#define RX_HAS_MACHINE {int(bool(machine))}\n" +
+            f"#define RX_HAS_IO {int(bool(services))}\n" +
             "".join(f"#define RX_XNU_{key} {value:#x}ULL\n"
                     for key, value in sorted(entries.items())))
 
@@ -120,5 +136,5 @@ if __name__ == "__main__":
         data = header(Path(os.environ["XNU_IMAGE"]), os.environ["XNU_SHA256"])
         print("RX measured self-built Darwin 25 development kernel for VM-only platform test")
     else:
-        data = "#define RX_LINKED 0\n#define RX_HAS_CONSOLE 0\n"
+        data = "#define RX_LINKED 0\n#define RX_HAS_CONSOLE 0\n#define RX_HAS_MACHINE 0\n#define RX_HAS_IO 0\n"
     args.output.write_text(data, encoding="ascii")

@@ -62,3 +62,34 @@ static int linked_platform(struct rx_boot_record *r, int first)
 }
 #define SecureDTLookupEntry RX_FN(SecureDTLookupEntry, __typeof__(&SecureDTLookupEntry))
 #define SecureDTGetProperty RX_FN(SecureDTGetProperty, __typeof__(&SecureDTGetProperty))
+
+#if RX_HAS_MACHINE
+#include "../ryxunx_hosted.h"
+
+static int linked_machine(struct rx_boot_record *r)
+{
+    struct rx_xnu_machine state = {
+        .version = RX_MACHINE_VERSION, .size = sizeof(state),
+        .tsc_hz = r->observed_tsc, .reference_hz = r->frequency,
+    };
+    typedef int (*machine_fn)(struct rx_xnu_machine *);
+    if (!r->amd || r->family != 0x1a || !r->observed_tsc || !r->frequency)
+        return 30;
+    int status = RX_FN(rx_fki_cpu_init,machine_fn)(&state);
+    if (status) return 30-status;
+    if (state.family != r->family || state.apic != r->apic ||
+        state.threads != r->addressable_threads || state.cores != r->addressable_cores)
+        return 39;
+    status = RX_FN(rx_fki_clock_init,machine_fn)(&state);
+    if (status) return 40-status;
+    r->cpu_signature = state.signature;
+    r->cpu_subtype = state.subtype;
+    r->cache_line = state.cache_line;
+    r->xsave_mask = state.mask_offset;
+    r->core_slots = state.core_slots;
+    r->thread_slots = state.thread_slots;
+    r->darwin_ns = state.elapsed_ns;
+    r->darwin_tsc = state.elapsed_tsc;
+    return 0;
+}
+#endif

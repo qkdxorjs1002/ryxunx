@@ -30,7 +30,12 @@ esac
 case $ACCEL in
   kvm) cpu=host
        [[ -w /dev/kvm ]] || { echo 'Need /dev/kvm access or explicitly set ACCEL=tcg' >&2; exit 1; }
-       if grep -qw topoext /proc/cpuinfo; then cpu=host,topoext=on; fi ;;
+       if grep -qw topoext /proc/cpuinfo; then cpu=host,topoext=on; fi
+       # The test is local and never live-migrated. Advertise invariant
+       # TSC only when Linux reports both host capabilities.
+       if grep -qw constant_tsc /proc/cpuinfo && grep -qw nonstop_tsc /proc/cpuinfo; then
+           cpu+=,+invtsc
+       fi ;;
   tcg) cpu=max ;;
   *) echo 'ACCEL must be kvm or tcg' >&2; exit 1 ;;
 esac
@@ -92,6 +97,7 @@ grep -Fqx 'RX PASS rejected-corrupt-platform' "$log"
 [[ $(grep -c '^RX PASS FKI separate-space' "$log") == 2 ]]
 [[ $(grep -c '^RX PASS XNU SecureDT cpus=' "$log") == 2 ]]
 [[ $(grep -c '^RX PASS FKI platform clock' "$log") == 2 ]]
+[[ $(grep -c '^RX PASS FKI disk GPT=primary+backup ' "$log") == $((3+RX_IDLE)) ]]
 [[ $(grep -c '^RX PASS diagnostics zip=2 mode=0600' "$log") == 2 ]]
 grep -Fqx 'RX PASS guest-s3-resume' "$log"
 grep -Fqx 'RX PASS FKI battery=75% ac=0 charging=0 uv=11400000' "$log"
@@ -126,6 +132,11 @@ if [[ ${RX_LINKED:-0} == 1 ]]; then
     [[ $PANEL != portrait ]] || rotate=1
     grep -Fqx 'RX PASS linked PE refuses missing XNU' "$log"
     [[ $(grep -c "^RX PASS linked Darwin=25 .* portrait=$rotate$" "$log") == 2 ]]
+    if grep -Fqx '#define RX_HAS_MACHINE 1' "$OUT/modules/rx_linked.h"; then
+        [[ $(grep -c '^RX PASS Darwin machine .* wake=0$' "$log") == 2 ]]
+        [[ $(grep -c '^RX PASS Darwin machine ' "$log") == $((3+RX_IDLE)) ]]
+        grep -q "^RX PASS Darwin machine .* wake=$((1+RX_IDLE))$" "$log"
+    fi
     if grep -Fqx '#define RX_HAS_CONSOLE 1' "$OUT/modules/rx_linked.h"; then
         [[ $(grep -c '^RX PASS XNU console glyphs' "$log") == $((2+RX_IDLE)) ]]
         if [[ $RX_MIRROR == 1 ]]; then
