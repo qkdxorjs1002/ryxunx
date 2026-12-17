@@ -1,0 +1,107 @@
+--- a/server.c
++++ b/server.c
+@@ -408,26 +408,18 @@
+ }
+ 
++/* Private, single-client VM backend. Never bind/listen on a network. */
+ int main(int argc, char **argv) {
+-    if (argc < 4) { fprintf(stderr, "usage: %s [ADDRESS:]PORT LOADER ICD_JSON [CACHE_DIR]\n", argv[0]); return 2; }
+-    char addr[64] = "127.0.0.1"; const char *port = argv[1], *colon = strrchr(argv[1], ':');
+-    if (colon) { snprintf(addr, sizeof addr, "%.*s", (int)(colon - argv[1]), argv[1]); port = colon + 1; }
+-    loader = argv[2]; icd = argv[3]; if (argc > 4) cache = argv[4];
+-    stats = getenv("XM2V_STATS") != 0;
+-    signal(SIGCHLD, SIG_IGN);	// no zombies
+-    int ls = socket(AF_INET, SOCK_STREAM, 0), one = 1;
+-    setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+-    struct sockaddr_in sa = { .sin_family = AF_INET, .sin_port = htons(atoi(port)) };
+-    if (inet_pton(AF_INET, addr, &sa.sin_addr) != 1) { fprintf(stderr, "%s is not an IPv4 address\n", addr); return 2; }
+-    if (bind(ls, (void *)&sa, sizeof sa) || listen(ls, 64)) { perror("bind"); return 1; }
+-    fprintf(stderr, "xm2v-server: %s port %s, %s\n", addr, port, icd);
+-    for (;;) {
+-        fd = accept(ls, 0, 0);
+-        if (fd < 0) continue;
+-        pid_t p = fork();
+-        if (p) { close(fd); continue; }
+-        close(ls);
+-        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+-        int sz = 4 << 20; setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sz, sizeof sz); setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sz, sizeof sz);
+-        serve();
+-    }
+-}
++    if (argc != 4) return 2;
++    struct sockaddr_storage peer;
++    socklen_t size = sizeof(peer);
++    fd = STDIN_FILENO;
++    if (getpeername(fd, (struct sockaddr *)&peer, &size) || peer.ss_family != AF_UNIX) {
++        fprintf(stderr, "expected an inherited local socket pair\n");
++        return 2;
++    }
++    loader = argv[1];
++    icd = argv[2];
++    cache = argv[3];
++    serve();
++    return 0;
++}
+--- a/client.c
++++ b/client.c
+@@ -94,9 +94,5 @@
+ #endif
+     while (n && !xr_dead) {
+-#ifdef MSG_NOSIGNAL
+-        ssize_t r = send(xr_fd, p, n, MSG_NOSIGNAL);
+-#else
+-        ssize_t r = send(xr_fd, p, n, 0);
+-#endif
++        ssize_t r = write(xr_fd, p, n);
+         if (r < 0 && errno == EINTR) continue;
+         if (r <= 0) { xr_die("send"); return; }
+@@ -202,5 +198,5 @@
+     if (xr_conn) return true;
+ #endif
+-    while (n) { ssize_t r = recv(xr_fd, p, n, 0); if (r < 0 && errno == EINTR) continue; if (r <= 0) return false; p = (char *)p + r; n -= r; xm2v_remote_bytes_in += r; }
++    while (n) { ssize_t r = read(xr_fd, p, n); if (r < 0 && errno == EINTR) continue; if (r <= 0) return false; p = (char *)p + r; n -= r; xm2v_remote_bytes_in += r; }
+     return true;
+ }
+@@ -366,36 +362,11 @@
+     pthread_t t; pthread_create(&t, 0, xr_reader, 0); pthread_detach(t); pthread_create(&t, 0, xr_flusher, 0); pthread_detach(t);
+ }
++/* A virtio-serial stream supplied by the test harness. */
+ static bool xr_connect(void) {
+-    char addr[256] = "";
+-    const char *e = getenv("XM2V_REMOTE");
+-#ifdef __APPLE__
+-    if (!e) {	// through the bridge: xm2v-relay on the host knows where the renderer is
+-        io_service_t sv = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("XnuCpuMetalAccelerator"));
+-        if (!sv) sv = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("XnuDrm"));
+-        kern_return_t kr = sv ? IOServiceOpen(sv, mach_task_self(), XNUDRM_CONNECT_TYPE, &xr_conn) : KERN_FAILURE;
+-        if (sv) IOObjectRelease(sv);
+-        if (kr != KERN_SUCCESS) { xr_conn = 0; snprintf(xr_err, sizeof xr_err, "no way to the renderer: the bridge's user client did not open (%#x)", kr); return false; }
+-        xr_kout = malloc(sizeof(struct xnudrm_hdr) + XNUDRM_MAX_MSG); xr_kin = malloc(sizeof(struct xnudrm_hdr) + XNUDRM_MAX_MSG);
+-        xr_fd = 0;	// "connected"
+-        xr_start_threads();
+-        return true;
+-    }
+-#endif
+-    if (e) snprintf(addr, sizeof addr, "%s", e);
+-    else { FILE *f = fopen("/etc/xnu-m2v-remote", "r"); if (f) { if (!fgets(addr, sizeof addr, f)) addr[0] = 0; fclose(f); } addr[strcspn(addr, "\r\n ")] = 0; }
+-    char *c = strrchr(addr, ':');
+-    if (!c) { snprintf(xr_err, sizeof xr_err, "no renderer address (XM2V_REMOTE or /etc/xnu-m2v-remote: host:port)"); return false; }
+-    *c = 0;
+-    struct addrinfo hints = { .ai_socktype = SOCK_STREAM }, *ai = 0;
+-    if (getaddrinfo(addr, c + 1, &hints, &ai) || !ai) { snprintf(xr_err, sizeof xr_err, "renderer address %s: not found", addr); return false; }
+-    int fd = socket(ai->ai_family, SOCK_STREAM, 0);
+-    if (fd < 0 || connect(fd, ai->ai_addr, ai->ai_addrlen)) { snprintf(xr_err, sizeof xr_err, "renderer %s:%s: %s", addr, c + 1, strerror(errno)); if (fd >= 0) close(fd); freeaddrinfo(ai); return false; }
+-    freeaddrinfo(ai);
+-    int one = 1; setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+-#ifdef SO_NOSIGPIPE
+-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+-#endif
+-    int sz = 4 << 20; setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sz, sizeof sz); setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sz, sizeof sz);
+-    xr_fd = fd;
++    xr_fd = dup(STDIN_FILENO);
++    if (xr_fd < 0) {
++        snprintf(xr_err, sizeof xr_err, "missing private transport");
++        return false;
++    }
+     xr_start_threads();
+     return true;

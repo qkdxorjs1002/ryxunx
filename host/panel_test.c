@@ -6,9 +6,20 @@
 #include <unistd.h>
 #include <xf86drm.h>
 #include "panel.h"
+#include "mirror.h"
 
 static void fixture(void)
 {
+    struct rx_fit fit = rx_fit_mode(2560,1600,1920,1080);
+    assert(fit.width == 1728 && fit.height == 1080 && fit.left == 96 && fit.top == 0);
+    assert(rx_sample(0,2560,1728) == 0 && rx_sample(1727,2560,1728) == 2559);
+    fit = rx_fit_mode(2560,1600,1080,1920);
+    assert(fit.width == 1080 && fit.height == 675 && fit.top == 622);
+    assert(!rx_fit_mode(0,0,1920,1080).width);
+    for (uint32_t n = 1; n <= 8192; ++n) {
+        assert(rx_sample(n-1,2560,n)<2560);
+        assert(rx_sample(n-1,1600,n)<1600);
+    }
     drmModeModeInfo modes[] = {
         {.hdisplay=1600, .vdisplay=2560, .clock=704990, .htotal=1820, .vtotal=6456,
          .type=DRM_MODE_TYPE_PREFERRED},
@@ -65,8 +76,14 @@ int main(int argc, char **argv)
             if (m) {
                 printf("RX KMS connector=%u preferred=%ux%u rate=%u-mHz modes=%d\n",
                        c->connector_id, m->hdisplay, m->vdisplay, rx_millihz(m), c->count_modes);
-                if (rx_mode(c->modes, c->count_modes, 2560, 1600, 0) ||
-                    rx_mode(c->modes, c->count_modes, 1600, 2560, 0))
+                if (argc == 3) {
+                    const drmModeModeInfo *ext = rx_mode(c->modes, c->count_modes, 1920, 1080, 60);
+                    if (ext) found = 1;
+                    else for (int k=0; k<c->count_modes; ++k)
+                        printf("RX mode %ux%u rate=%u\n",c->modes[k].hdisplay,
+                               c->modes[k].vdisplay,rx_millihz(&c->modes[k]));
+                } else if (rx_mode(c->modes, c->count_modes, 2560, 1600, 0) ||
+                           rx_mode(c->modes, c->count_modes, 1600, 2560, 0))
                     found = 1;
             }
         }

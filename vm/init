@@ -33,6 +33,48 @@ grep -i 'usb tablet' /proc/bus/input/devices
 grep -i 'usb keyboard' /proc/bus/input/devices
 echo "RX PASS uefi nvme xhci tablet keyboard drm"
 /panel-test /dev/dri/card0
+present() {
+    if grep -q 'video=Virtual-1:1600x2560' /proc/cmdline; then
+        shape=portrait
+        set -- --scanout 1600x2560@144 --panel right-up
+    else
+        shape=landscape
+        set -- --scanout 2560x1600@144
+    fi
+    if grep -qw 'rx_mirror=1' /proc/cmdline; then
+        test -c /dev/dri/card1
+        sink=
+        for port in /sys/class/drm/card1-Virtual-*; do
+            test -r "$port/status" && grep -qx connected "$port/status" || continue
+            test -z "$sink"
+            sink=${port##*/card1-}
+        done
+        test -n "$sink"
+        echo "RX KMS secondary=$sink"
+        /panel-test /dev/dri/card1 mirror
+        set -- "$@" --mirror "$sink" --mirror-card /dev/dri/card1 --mirror-mode 1920x1080@60
+    fi
+    /ryxunx-vt --tty /dev/tty1 --card /dev/dri/card0 --connector Virtual-1 --fb /run/frame --input /run/input --fps 144 "$@" &
+    presenter=$!
+    timeout 75 sh -c 'until /input </run/input >/dev/null 2>&1; do kill -0 "$1" || exit 1; sleep 0.25; done' sh "$presenter" || {
+        /input < /run/input
+        exit 1
+    }
+    /input < /run/input
+}
+show_console() {
+    test -e /console-enabled || return 0
+    test -c /dev/ryxunx-console
+    cat /dev/ryxunx-console >/run/frame
+    test "$(stat -c %s /run/frame)" -eq 16384016
+    : >/run/input
+    echo "RX CHECK XNU console wake=$1 cpus=$(nproc)"
+    present
+    sleep 4
+    kill -TERM "$presenter"
+    wait "$presenter"
+    rm /run/frame /run/input
+}
 visual_test() {
     delay=$1
     echo 'ryxunx   /   Linux x86_64   /   UEFI + NVMe + USB OK' > /dev/tty1
@@ -43,24 +85,11 @@ visual_test() {
     /touch &
     digitizer=$!
     timeout 3 sh -c 'until test -e /run/touch-ready; do sleep 0.05; done'
-    if grep -q 'video=Virtual-1:1600x2560' /proc/cmdline; then
-        shape=portrait
-        set -- --scanout 1600x2560@144 --panel right-up
-    else
-        shape=landscape
-        set -- --scanout 2560x1600@144
-    fi
-    /ryxunx-vt --tty /dev/tty1 --card /dev/dri/card0 --connector Virtual-1 --fb /run/frame --input /run/input --fps 144 "$@" &
-    presenter=$!
     echo "RX CHECK scanout"
-    timeout 15 sh -c 'until /input </run/input >/dev/null 2>&1; do kill -0 "$1" || exit 1; sleep 0.1; done' sh "$presenter" || {
-        /input < /run/input
-        exit 1
-    }
-    /input < /run/input
+    present
     exec 3>/run/touch-go
     printf x >&3
-    timeout 4 sh -c 'until /input "$1" </run/input >/dev/null 2>&1; do sleep 0.1; done' sh "$shape"
+    timeout 10 sh -c 'until /input "$1" </run/input >/dev/null 2>&1; do sleep 0.1; done' sh "$shape"
     /input "$shape" < /run/input
     printf y >&3
     wait "$digitizer"
@@ -72,7 +101,42 @@ visual_test() {
     echo 'ryxunx   /   scanout and USB input verified' > /dev/tty1
     rm /run/touch-ready /run/touch-go /run/frame /run/input
 }
+usb_devices() {
+    for usb in /sys/bus/usb/devices/*-*; do
+        test -r "$usb/product" || continue
+        case "$(cat "$usb/product")" in
+            *"USB Keyboard"*|*"USB Tablet"*) echo "${usb##*/} $(cat "$usb/devnum")" ;;
+        esac
+    done
+}
+
+resume_check() {
+    expected=$1
+    mode=$2
+    test "$(cat /sys/module/rx_machine_test/parameters/sleep_cycles)" = "$expected"
+    test "$(cat /sys/module/rx_machine_test/parameters/pm_failures)" = 0
+    /xsave-test
+    test "$(cat /sys/module/rx_machine_test/parameters/pack_percent)" = 75
+    echo "RX PASS retained PE session, SecureDT, power and NVMe-GPT after $mode"
+    # Verify traffic, not just the node. Also compare the USB topology
+    # before/after sleep so re-enumeration is visible to diagnostics.
+    timeout 12 sh -c 'until grep -qi "usb tablet" /proc/bus/input/devices &&
+        grep -qi "usb keyboard" /proc/bus/input/devices; do sleep 0.1; done'
+    after_usb=$(usb_devices)
+    test "$(echo "$after_usb" | wc -l)" -eq 2
+    state=retained
+    test "$before_usb" = "$after_usb" || state=reenumerated
+    echo "RX USB $mode port-ids=$state"
+    /panel-test /dev/dri/card0
+    visual_test 1
+    echo 'RX PASS post-resume display+input'
+    show_console "$expected"
+}
+
 visual_test 5
+/xsave-test
+portrait=0
+if grep -q 'video=Virtual-1:1600x2560' /proc/cmdline; then portrait=1; fi
 if insmod /fki.ko cpu_list=0,0; then exit 1; fi
 echo "RX PASS rejected-duplicate-cpu"
 for i in 1 2; do
@@ -86,15 +150,18 @@ for i in 1 2; do
         if insmod /rx_machine_test.ko; then exit 1; fi
         cp /run/pe-original "$pe"
         echo 'RX PASS rejected-corrupt-platform'
+        if test -e /linked; then
+            if insmod /rx_machine_test.ko; then exit 1; fi
+            echo 'RX PASS linked PE refuses missing XNU'
+        fi
     fi
     if test -f /lib/firmware/ryxunx/kernel; then
         insmod /rx_stage.ko
         test -d /sys/module/rx_stage
-        echo 'RX PASS Intel Mach-O staged, not executed'
-        echo 'ryxunx   /   Intel kernel collection staged   /   execution pending' > /dev/tty1
+        echo 'RX PASS Intel Mach-O staged'
     fi
     echo 'ryxunx   /   Validating x86 CPU handoff and read-only pages' > /dev/tty1
-    insmod /rx_machine_test.ko
+    insmod /rx_machine_test.ko portrait="$portrait"
     pages=$(cat /sys/module/rx_machine_test/parameters/pages)
     visits=$(cat /sys/module/rx_machine_test/parameters/switches)
     if test -f /lib/firmware/ryxunx/kernel; then
@@ -109,6 +176,15 @@ for i in 1 2; do
     test "$cpus" -eq "$(grep -c '^processor' /proc/cpuinfo)"
     test "$visited" -eq "$cpus"
     echo "RX PASS XNU SecureDT cpus=$cpus tested=$visited amd-family=$family"
+    major=$(cat /sys/module/rx_machine_test/parameters/linked_major)
+    if test -e /linked; then
+        test "$major" -eq 25
+        echo "RX PASS linked Darwin=$major PE_init_platform+bootargs+console+SecureDT cpus=$visited portrait=$portrait"
+        echo "ryxunx   /   Darwin $major platform initialized by Linux   /   $visited CPUs" > /dev/tty1
+    else
+        test "$major" -eq 0
+        echo 'RX PASS data-only image NX'
+    fi
     test "$(cat /sys/module/rx_machine_test/parameters/pack_percent)" = 75
     test "$(cat /sys/module/rx_machine_test/parameters/last_usable)" = 131038
     echo "RX PASS FKI platform clock battery=75% NVMe-GPT"
@@ -116,30 +192,52 @@ for i in 1 2; do
     export HOME=/run PYTHONHOME=/usr PYTHONDONTWRITEBYTECODE=1
     bundle=$(/bin/python3 -S /opt/ryxunx/tools/collect.py --local-only --output /run/diagnostics)
     /bin/python3 -S /opt/ryxunx/diag-check.py "$bundle"
-    rmmod rx_machine_test
     test -e /dev/xnu-chan0
     test -e /dev/xnu-chan1
     test -e /dev/xnu-hostcall
     ip link set xnu0 up
     ip addr add 192.168.77.1/24 dev xnu0
     if test "$i" = 1; then
+        # Retain the reader's mappings even if the KC publisher exits.
+        if test -d /sys/module/rx_stage; then rmmod rx_stage; fi
         insmod /rx_pm_test.ko
-        echo "RX PASS acpi-pack=75%-discharging"
+        rmmod rx_pm_test
+        show_console 0
+        echo "RX PASS acpi-pack=75%-discharging fki-pm-exclusive"
+        cycles=0
+        if grep -qw 'rx_idle=1' /proc/cmdline; then
+            before_usb=$(usb_devices)
+            grep -qw s2idle /sys/power/mem_sleep
+            echo 'ryxunx   /   suspend to idle   /   ACPI wake' >/dev/tty1
+            clock=/sys/class/rtc/rtc0
+            grep -q 'Power Button' /proc/bus/input/devices
+            for control in /sys/bus/acpi/devices/PNP0C0C*/power/wakeup /sys/bus/acpi/devices/LNXPWRBN*/power/wakeup; do
+                if test -w "$control"; then echo enabled >"$control"; fi
+            done
+            echo s2idle > /sys/power/mem_sleep
+            if test -w /sys/power/pm_debug_messages; then echo 1 >/sys/power/pm_debug_messages; fi
+            before=$(cat "$clock/since_epoch")
+            count=$(cat /sys/power/suspend_stats/success)
+            echo "RX CHECK guest-s2idle-button before=$before count=$count"
+            echo mem >/sys/power/state
+            delta=$(($(cat "$clock/since_epoch") - before))
+            if test -r /sys/power/pm_wakeup_irq; then cat /sys/power/pm_wakeup_irq || true; fi
+            test "$(cat /sys/power/suspend_stats/success)" -eq "$((count+1))"
+            test "$delta" -ge 5 && test "$delta" -lt 60 || exit 1
+            cycles=1
+            echo "RX PASS guest-s2idle-resume elapsed=$delta"
+            resume_check "$cycles" s2idle
+        fi
+        before_usb=$(usb_devices)
         grep -qw deep /sys/power/mem_sleep
         echo deep > /sys/power/mem_sleep
         echo 'ryxunx   /   ACPI battery 75%   /   Suspending guest' > /dev/tty1
         echo 'RX CHECK guest-s3'
         echo mem > /sys/power/state
-        test "$(cat /sys/module/rx_pm_test/parameters/cycles)" = 1
-        rmmod rx_pm_test
+        resume_check "$((cycles+1))" S3
         echo 'RX PASS guest-s3-resume'
-        # QEMU xHCI can reset across S3. Require actual input after re-enumeration.
-        timeout 10 sh -c 'until grep -qi "usb tablet" /proc/bus/input/devices &&
-            grep -qi "usb keyboard" /proc/bus/input/devices; do sleep 0.1; done'
-        /panel-test /dev/dri/card0
-        visual_test 1
-        echo 'RX PASS post-resume display+input'
     fi
+    rmmod rx_machine_test
     /service > /run/test
     echo 'RX PASS xnu0 ARP request and reply'
     cat /run/test
@@ -151,6 +249,16 @@ for i in 1 2; do
     test ! -d /sys/class/net/xnu0
 done
 echo "RX PASS reload"
+if test -f /bridge-client; then
+    timeout 10 sh -c 'until test -c /dev/vport0p1; do sleep .1; done'
+    test "$(cat /sys/class/virtio-ports/vport0p1/name)" = org.ryxunx.m2v
+    echo 'ryxunx   /   Metal AIR to Vulkan   /   waiting for Radeon results' >/dev/tty1
+    timeout 65 /bridge-client /words.metallib host host 0<>/dev/vport0p1 > /run/bridge-result 2>&1 ||
+        { cat /run/bridge-result; exit 1; }
+    cat /run/bridge-result
+    cat /run/bridge-result > /dev/tty1
+    grep -Fqx 'RX PASS libxnu_m2v AIR Radeon 890M 3x1048576' /run/bridge-result
+fi
 echo 'ryxunx   /   Testing virtual Ethernet, Wi-Fi and Bluetooth LE' >/dev/tty1
 sh -e /radios.sh
 echo 'ryxunx   /   FKI reload OK    /    Linux VM test complete' > /dev/tty1

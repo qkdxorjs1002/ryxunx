@@ -13,6 +13,15 @@ case ${PANEL:=landscape} in
     *) echo 'PANEL must be landscape or portrait' >&2; exit 1 ;;
 esac
 export PANEL
+export XNU_SRC=${XNU_SRC:-$OUT/xnu}
+export RX_IDLE=${RX_IDLE:-1}
+[[ $RX_IDLE == 0 || $RX_IDLE == 1 ]] || exit 2
+export RX_MIRROR=${RX_MIRROR:-0}
+[[ $RX_MIRROR == 0 || $RX_MIRROR == 1 ]] || exit 2
+secondary=()
+if [[ $RX_MIRROR == 1 ]]; then
+    secondary=(-device bochs-display,id=rx-secondary,edid=on,xres=1920,yres=1080,refresh_rate=60000,romfile=)
+fi
 case ${VIDEO:=bochs} in
     bochs) video=VGA,vgamem_mb=32,edid=on,romfile= ;;
     virtio) video=virtio-gpu-pci ;;
@@ -32,8 +41,13 @@ python3 vm/testdisk.py "$tmp/disk.raw"
 cp "$OVMF/OVMF_VARS_4M.fd" "$tmp/vars.fd"
 log=$tmp/test.log
 kernel_log=$tmp/kernel.log
+launcher=()
+if [[ ${RX_M2V:-0} == 1 ]]; then
+    : "${M2V:?Missing local Metal bridge}"
+    launcher=(python3 vm/gpu/stream.py)
+fi
 rc=0
-timeout --kill-after=5 150 qemu-system-x86_64 -nodefaults -no-user-config \
+timeout --kill-after=5 360 "${launcher[@]}" qemu-system-x86_64 -nodefaults -no-user-config \
     -machine "q35,accel=$ACCEL" -cpu "$cpu" -smp "sockets=1,cores=$CORES,threads=$THREADS" -m "$RAM" \
     -smbios type=1,product=ryxunx-fki-test \
     -global ICH9-LPC.disable_s3=0 -acpitable "file=$OUT/battery.aml" \
@@ -42,13 +56,15 @@ timeout --kill-after=5 150 qemu-system-x86_64 -nodefaults -no-user-config \
     -L "$ROOT/usr/share/qemu" -name 'ryxunx | x86_64 | GPD validation' \
     -display gtk,zoom-to-fit=on -serial "file:$kernel_log" -serial stdio -monitor none -no-reboot \
     -qmp "unix:$tmp/monitor,server=on,wait=off" \
-    -device "$video,xres=2560,yres=1600" -device qemu-xhci,id=usb \
+    -device "$video,xres=2560,yres=1600" "${secondary[@]}" -device qemu-xhci,id=usb \
     -device usb-kbd,bus=usb.0 -device usb-tablet,bus=usb.0 \
     -drive "if=none,format=raw,id=nv,file=$tmp/disk.raw,readonly=on" -device nvme,drive=nv,serial=RYXUNX-TEST \
     -netdev user,id=lan,restrict=on -device e1000e,netdev=lan,romfile= \
+    -netdev hubport,id=wire0,hubid=8 -device e1000e,netdev=wire0,romfile= \
+    -netdev hubport,id=wire1,hubid=8 -device e1000e,netdev=wire1,romfile= \
     -kernel "$KERNEL" -initrd "$OUT/initramfs.gz" \
-    -append "console=tty0 console=ttyS0,115200 video=Virtual-1:${physical}MR@144e net.ifnames=0 oops=panic panic=1 loglevel=6" \
-    2>&1 | python3 vm/observe.py "$tmp" | tr -d '\r' | tee "$log" || rc=$?
+    -append "console=tty0 console=ttyS0,115200 video=Virtual-1:${physical}MR@144e rx_idle=$RX_IDLE rx_mirror=$RX_MIRROR net.ifnames=0 oops=panic panic=1 loglevel=7" \
+    2>&1 | python3 vm/observe.py "$tmp" | stdbuf -oL tr -d '\r' | tee "$log" || rc=$?
 [[ -f $kernel_log ]] || { echo 'Missing kernel console' >&2; exit 1; }
 tr -d '\r' < "$kernel_log" >"$tmp/kernel.clean"
 mv "$tmp/kernel.clean" "$OUT/guest-kernel.log"
@@ -57,6 +73,9 @@ log=$OUT/guest.log
 if ((rc)); then tail -30 "$OUT/guest-kernel.log" >&2; exit "$rc"; fi
 grep -Fq 'reboot: Power down' "$OUT/guest-kernel.log"
 grep -Fqx 'RX PASS scanout=2560x1600 pixels=6' "$log"
+if [[ $RX_MIRROR == 1 ]]; then
+    [[ $(grep -c '^RX PASS mirror=1920x1080 fit=1728x1080 border=96$' "$log") == $((2+RX_IDLE)) ]]
+fi
 grep -Fqx 'RX PASS usb-input=tablet+keyboard' "$log"
 grep -Fqx 'RX PASS touch=direct-press-release' "$log"
 [[ $(grep -c '^RX PASS xnu0 ARP' "$log") == 2 ]]
@@ -69,11 +88,41 @@ grep -Fqx 'RX PASS rejected-corrupt-platform' "$log"
 [[ $(grep -c '^RX PASS FKI platform clock' "$log") == 2 ]]
 [[ $(grep -c '^RX PASS diagnostics zip=2 mode=0600' "$log") == 2 ]]
 grep -Fqx 'RX PASS guest-s3-resume' "$log"
+if [[ $RX_IDLE == 1 ]]; then
+    grep -q '^RX PASS guest-s2idle-resume elapsed=' "$log"
+    grep -Fqx 'RX CHECK sent guest ACPI power button' "$log"
+    grep -Fq 'PM: suspend entry (s2idle)' "$OUT/guest-kernel.log"
+    grep -Fq 'PM: suspend entry (deep)' "$OUT/guest-kernel.log"
+    grep -Fqx 'RX PASS retained PE session, SecureDT, power and NVMe-GPT after s2idle' "$log"
+    [[ $(grep -c '^RX PASS post-resume display+input' "$log") == 2 ]]
+    [[ $(grep -c '^RX USB .* port-ids=' "$log") == 2 ]]
+fi
 grep -Fqx 'RX PASS post-resume display+input' "$log"
+if [[ ${RX_M2V:-0} == 1 ]]; then
+    grep -Fqx 'RX PASS libxnu_m2v AIR Radeon 890M 3x1048576' "$log"
+    [[ $(grep -c '^RX bridge AIR round=[123] words=1048576 wrong=0$' "$log") == 3 ]]
+fi
 if [[ -n ${XNU_IMAGE:-} ]]; then
     [[ $(grep -c '^RX PASS Intel Mach-O staged' "$log") == 2 ]]
 fi
+if [[ ${RX_LINKED:-0} == 1 ]]; then
+    rotate=0
+    [[ $PANEL != portrait ]] || rotate=1
+    grep -Fqx 'RX PASS linked PE refuses missing XNU' "$log"
+    [[ $(grep -c "^RX PASS linked Darwin=25 .* portrait=$rotate$" "$log") == 2 ]]
+    if grep -Fqx '#define RX_HAS_CONSOLE 1' "$OUT/modules/rx_linked.h"; then
+        [[ $(grep -c '^RX PASS XNU console glyphs' "$log") == $((2+RX_IDLE)) ]]
+    fi
+else
+    [[ $(grep -c '^RX PASS data-only image NX' "$log") == 2 ]]
+fi
 grep -Fqx 'RX PASS lan=dhcp-e1000e' "$log"
+grep -Fqx 'RX PASS lan=virtual-gateway-arp' "$log"
 grep -Fqx 'RX PASS wifi=hwsim-associated' "$log"
+grep -Fqx 'RX PASS wifi=virtual-wpa2-ccmp namespaces=2 packets=6 loss=0' "$log"
+grep -Fqx 'RX PASS FKI to WPA2 station via xnu0 packets=6 loss=0' "$log"
+grep -Fqx 'RX PASS FKI to virtual e1000e cable via xnu0 packets=6 loss=0' "$log"
 grep -Fqx 'RX PASS ble=virtual-le-advertisement-received' "$log"
+grep -Fqx 'RX PASS ble=vhci-gatt battery-service=75% reads=3' "$log"
+grep -Fqx 'RX PASS retained PE session, SecureDT, power and NVMe-GPT after S3' "$log"
 if grep -aE 'WARNING: CPU|BUG:|Oops:|Kernel panic|RX FAIL|Call Trace:|soft lockup' "$log" "$OUT/guest-kernel.log"; then exit 1; fi

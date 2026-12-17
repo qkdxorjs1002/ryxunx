@@ -7,6 +7,13 @@
 #include "fki_boot.h"
 #include "../ryxunx_amd.h"
 #include <cpuid.h>
+#include "rx_linked.h"
+#if RX_LINKED
+#include "linked.h"
+#endif
+#if RX_HAS_CONSOLE
+#include "console.h"
+#endif
 
 int strcmp(const char *a, const char *b) {
     while (*a && *a == *b) { ++a; ++b; }
@@ -79,6 +86,43 @@ static uint64_t le64(const uint8_t *p) {
     return v;
 }
 
+/* A retained copy in the PE's private RW/NX data page. The host cannot
+ * resume a newly initialized platform by merely updating the mailbox. */
+static struct {
+    uint64_t session, ticks, frequency, disk_size, wakes;
+    uint32_t header_crc, epoch, phase;
+} saved;
+
+static int power_valid(const struct rx_boot_record *r) {
+    return r->ticks && r->frequency && r->power.percent >= -1 &&
+        r->power.percent <= 100 && r->power.present >= -1 &&
+        r->power.present <= 1 && r->power.online >= -1 && r->power.online <= 1 &&
+        r->power.charging >= -1 && r->power.charging <= 1;
+}
+
+static int restore_state(struct rx_boot_record *r) {
+    unsigned long long tsc;
+#if RX_LINKED
+    if (linked_platform(r, 0)) return 25;
+#endif
+    if (!saved.session || saved.session != r->session ||
+        saved.wakes != r->wake_count || r->ticks < saved.ticks ||
+        r->frequency != saved.frequency || !power_valid(r) ||
+        read_value("/efi/platform", "TSCFrequency", &tsc) ||
+        !tsc || tsc != r->observed_tsc) return 9;
+    if (r->request == RX_REQUEST_PARK) {
+        if (saved.phase != RX_REQUEST_FINISHED ||
+            r->power.resume_count != saved.epoch) return 10;
+        saved.ticks = r->ticks;
+        saved.phase = r->request = RX_REQUEST_PARKED;
+    } else {
+        if (saved.phase != RX_REQUEST_PARKED ||
+            r->power.resume_count != saved.epoch + 1u) return 11;
+        saved.phase = r->request = RX_REQUEST_CHECK_DISK;
+    }
+    return 0;
+}
+
 /* Validate the primary GPT header provided by the Linux-owned block
  * device. Do not interpret a successful read as a mountable root. */
 static int probe_disk(struct rx_boot_record *r) {
@@ -94,6 +138,28 @@ static int probe_disk(struct rx_boot_record *r) {
         for (int bit=0;bit<8;bit++) crc = (crc >> 1) ^ (0xedb88320u & -(crc & 1));
     }
     if (~crc != le32(p+16)) return 6;
+    if (r->request == RX_REQUEST_CHECK_DISK) {
+        if (saved.phase != RX_REQUEST_CHECK_DISK || r->session != saved.session ||
+            saved.disk_size != r->disk_size || saved.header_crc != ~crc ||
+            r->power.resume_count != saved.epoch + 1u || !power_valid(r) ||
+            r->ticks < saved.ticks || r->wake_count != saved.wakes ||
+            r->frequency != saved.frequency) return 12;
+        r->wake_count = ++saved.wakes;
+    } else {
+        if (saved.phase != RX_REQUEST_GPT || !r->session || r->wake_count ||
+            !power_valid(r)) return 13;
+        saved.session = r->session;
+        saved.wakes = 0;
+        saved.frequency = r->frequency;
+        saved.disk_size = r->disk_size;
+        saved.header_crc = ~crc;
+    }
+    saved.epoch = r->power.resume_count;
+    saved.ticks = r->ticks;
+    saved.phase = RX_REQUEST_FINISHED;
+#if RX_HAS_CONSOLE
+    if (r->draw_console && display_platform(r)) return 26;
+#endif
     r->last_usable = le64(p+48);
     r->request = RX_REQUEST_FINISHED;
     return 0;
@@ -103,16 +169,27 @@ __attribute__((section(".text.entry")))
 int rx_platform_start(struct rx_boot_record *r) {
     if (!r || r->version!=RX_BOOT_VERSION || !r->length ||
         r->length>sizeof(r->tree)) return 1;
+    if (r->request == RX_REQUEST_PARK || r->request == RX_REQUEST_WAKE)
+        return restore_state(r);
     if (r->request == RX_REQUEST_POWER) {
-        if (!r->ticks || !r->frequency || r->power.percent < -1 ||
-            r->power.percent > 100 || r->power.present < -1 ||
-            r->power.present > 1) return 7;
-        r->request = RX_REQUEST_GPT;
+        if (saved.phase != RX_REQUEST_POWER || !power_valid(r)) return 7;
+        saved.phase = r->request = RX_REQUEST_GPT;
         return 0;
     }
-    if (r->request == RX_REQUEST_GPT) return probe_disk(r);
-    if (r->request != RX_REQUEST_BEGIN) return 8;
+    if (r->request == RX_REQUEST_GPT || r->request == RX_REQUEST_CHECK_DISK)
+        return probe_disk(r);
+    if (r->request != RX_REQUEST_BEGIN || saved.phase == RX_REQUEST_PARKED ||
+        saved.phase == RX_REQUEST_CHECK_DISK) return 8;
+    saved.session = 0;
+    saved.phase = RX_REQUEST_BEGIN;
+#if RX_LINKED
+    static unsigned int initialized;
+    int status = linked_platform(r, !initialized);
+    if (status) return status;
+    initialized = 1;
+#else
     SecureDTInit(r->tree,r->length);
+#endif
     if (read_value("/chosen/ryxunx","fki-version",&r->observed_abi) ||
         read_value("/chosen/ryxunx","logical-cpus",&r->observed_cpus) ||
         read_value("/chosen/ryxunx","image-bytes",&r->observed_image) ||
@@ -122,6 +199,6 @@ int rx_platform_start(struct rx_boot_record *r) {
         r->expected_tsc!=r->observed_tsc || r->expected_image!=r->observed_image)
         return 3;
     if (topology(r)) return 4;
-    r->request = RX_REQUEST_POWER;
+    saved.phase = r->request = RX_REQUEST_POWER;
     return 0;
 }

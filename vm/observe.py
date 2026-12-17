@@ -2,17 +2,53 @@
 """Read QMP from our own private Unix socket. Verify the guest's scanout."""
 import json
 import os
+import re
 import socket
 import sys
 import time
 from pathlib import Path
 
 
+def font_bytes(root):
+    source = (root/"osfmk/console/iso_font.c").read_text()
+    body = source.split("unsigned char iso_font[256 * 16] = {",1)[1].split("};",1)[0]
+    body = re.sub(r"/\*.*?\*/","",body,flags=re.S)
+    font = bytes(int(x, 0) for x in body.split(",") if x.strip())
+    if len(font) != 4096:
+        raise ValueError("Unexpected XNU console font")
+    return font
+
+
+def console_pixels(rgb, portrait, font, wake, cpus):
+    """Independently compare XNU's rendered glyphs with logical KMS pixels."""
+    width = 1600 if portrait else 2560
+    if len(rgb) != 2560*1600*3:
+        return False
+    for sy, scale, color, text in (
+            (160,4,0x53dcc3,"ryxunx"),
+            (276,4,0xe6f1ff,"Darwin 25  /  x86_64  /  Early console"),
+            (460,3,0x9bb3c9,f"Platform Expert   {cpus} logical CPUs"),
+            (936,3,0x53dcc3,f"Resume count      {wake}   ")):
+        ink = color.to_bytes(3, "big")
+        for i, c in enumerate(text.encode("ascii")):
+            for row in range(16*scale):
+                bits = font[c*16+row//scale]
+                for col in range(8*scale):
+                    x, y = 160+8*i*scale+col, sy+row
+                    if portrait:
+                        x, y = 1599-y, x
+                    offset = (y*width+x)*3
+                    want = ink if bits & (1 << (col//scale)) else b"\0\0\0"
+                    if rgb[offset:offset+3] != want:
+                        return False
+    return True
+
+
 class Monitor:
     def __init__(self, folder):
         self.folder = folder
         self.sock = socket.socket(socket.AF_UNIX)
-        self.sock.settimeout(4)
+        self.sock.settimeout(12)
         self.sock.connect(str(folder / "monitor"))
         self.stream = self.sock.makefile("rb")
         if "QMP" not in json.loads(self.stream.readline()):
@@ -29,7 +65,7 @@ class Monitor:
             if "return" in msg:
                 return msg["return"]
 
-    def check_frame(self):
+    def check_frame(self, console=None):
         path = self.folder / "frame.ppm"
         self.run("screendump", filename=str(path))
         with path.open("rb") as f:
@@ -40,6 +76,8 @@ class Monitor:
             size = (1600, 2560) if portrait else (2560, 1600)
             if (w, h) != size or f.readline().strip() != b"255":
                 return False
+            if console is not None:
+                return console_pixels(f.read(w*h*3), portrait, *console)
             offset = f.tell()
             for x, y, color in [(640,400,0x1c415e), (1920,400,0x2ab898),
                                 (640,1200,0xf8be56), (1920,1200,0xcd4e67),
@@ -51,13 +89,37 @@ class Monitor:
                     return False
         return True
 
-    def exercise(self):
-        deadline = time.monotonic() + 10
-        while not self.check_frame():
+    def check_mirror(self):
+        path = self.folder / "external.ppm"
+        self.run("screendump", device="rx-secondary", head=0, filename=str(path))
+        with path.open("rb") as f:
+            if (f.readline().strip(),f.readline().strip(),f.readline().strip()) != (b"P6",b"1920 1080",b"255"):
+                return False
+            offset = f.tell()
+            for x,y,color in ((94,270,0),(96,270,0xffffff),(1824,810,0),
+                              (528,270,0x1c415e),(1392,270,0x2ab898),
+                              (528,810,0xf8be56),(1392,810,0xcd4e67)):
+                f.seek(offset+(y*1920+x)*3)
+                if f.read(3) != color.to_bytes(3,"big"):
+                    return False
+        return True
+
+    def exercise(self, console=None):
+        deadline = time.monotonic() + 40
+        while not self.check_frame(console):
             if time.monotonic() > deadline:
                 raise RuntimeError("unexpected scanout dimensions or pixel values")
-            time.sleep(0.1)
-        print("RX PASS scanout=2560x1600 pixels=6", flush=True)
+            time.sleep(0.5)
+        if console is None:
+            print("RX PASS scanout=2560x1600 pixels=6", flush=True)
+            if os.environ.get("RX_MIRROR") == "1":
+                while not self.check_mirror():
+                    if time.monotonic() > deadline:
+                        raise RuntimeError("unexpected second scanout or letterboxing")
+                    time.sleep(.5)
+                print("RX PASS mirror=1920x1080 fit=1728x1080 border=96",flush=True)
+        else:
+            print(f"RX PASS XNU console glyphs wake={console[1]} cpus={console[2]}",flush=True)
         # Evdev suppresses unchanged ABS values. Exercise a motion on every
         # run, including when the USB controller retained its last sample.
         for x, y in ((4000, 5000), (23000, 10000)):
@@ -69,7 +131,7 @@ class Monitor:
                      "key":{"type":"qcode","data":"a"}}}])
 
     def wake(self):
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 50
         while self.run("query-status")["status"] != "suspended":
             if time.monotonic() > deadline:
                 self.run("quit")
@@ -78,27 +140,63 @@ class Monitor:
         self.run("system_wakeup")
         print("RX PASS QMP observed suspended, requested wake", flush=True)
 
+    def power_button(self):
+        # s2idle keeps QEMU running. Inject the guest ACPI power-button
+        # event through this disposable machine's monitor only. Guest
+        # suspend statistics and clock readings establish a real resume.
+        if self.run("query-name").get("name") != "ryxunx | x86_64 | GPD validation":
+            raise RuntimeError("Unexpected VM for ACPI button")
+        time.sleep(7)
+        if self.run("query-status")["status"] != "running":
+            raise RuntimeError("Unexpected s2idle VM state")
+        self.run("system_powerdown")
+        print("RX CHECK sent guest ACPI power button", flush=True)
+
 
 def main():
     folder = Path(sys.argv[1]).resolve()
-    tested = False
+    tested = 0
+    waiting = False
     failed = False
     monitor = None
+    console = None
+    wakes = []
     for line in sys.stdin.buffer:
         sys.stdout.buffer.write(line)
         sys.stdout.buffer.flush()
-        if b"RX CHECK scanout" in line:
+        event = re.fullmatch(rb"RX CHECK XNU console wake=(\d+) cpus=(\d+)", line.strip())
+        if b"RX CHECK scanout" in line or event:
+            if waiting:
+                raise RuntimeError("Missing display handoff")
+            waiting = True
+            console = None
+            if event:
+                wake, cpus = int(event[1]), int(event[2])
+                if wake != len(wakes) or not 1 <= cpus <= 99:
+                    raise RuntimeError("Invalid console epoch")
+                font = font_bytes(Path(os.environ["XNU_SRC"]))
+                console = font, wake, cpus
+        # A CPU-limited VM can take time to acquire DRM. Never saturate
+        # QEMU with full-frame reads before the presenter has a surface.
+        if waiting and b"xnu-vt: hosted " in line:
+            waiting = False
             if monitor is None:
                 monitor = Monitor(folder)
             try:
-                monitor.exercise()
-                tested = True
+                monitor.exercise(console)
+                if console:
+                    wakes.append(console[1])
+                else:
+                    tested += 1
             except (OSError, RuntimeError) as exc:
                 print("RX FAIL scanout:", exc, flush=True)
                 failed = True
         if b"RX CHECK guest-s3" in line:
             monitor.wake()
-    if failed or not tested:
+        if b"RX CHECK guest-s2idle-button" in line:
+            monitor.power_button()
+    expected = 2 + int(os.environ.get("RX_IDLE", "0"))
+    if failed or waiting or tested != expected or (wakes and len(wakes) != expected):
         raise SystemExit("Visual verification incomplete")
 
 

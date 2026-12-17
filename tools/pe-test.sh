@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export OUT=${OUT:-$PWD/build}
-bash tools/pe.sh
+RX_LINKED=0 bash tools/pe.sh
 pe=$OUT/pe
 temp=$(mktemp -d "$pe/tests.XXXXXX")
 trap 'rm -rf -- "$temp"' EXIT

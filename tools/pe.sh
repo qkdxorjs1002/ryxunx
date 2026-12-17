@@ -8,12 +8,17 @@ export XNU_SRC=${XNU_SRC:-$OUT/xnu}
 bash tools/fetch.sh --xnu
 pe=$OUT/pe
 mkdir -p "$pe" "$OUT/modules"
+python3 tools/linked.py "$pe/rx_linked.h"
+cp "$pe/rx_linked.h" "$OUT/modules/"
 # Use the original structs, parser and bounds checks. Replace the kernel's
 # include preamble only, with our freestanding, heapless boot environment.
 python3 - "$XNU_SRC" "$pe" <<'PY'
 from pathlib import Path
 import sys
 src,dst=map(Path,sys.argv[1:])
+video=(src/"pexpert/pexpert/pexpert.h").read_text()
+first=video.index("struct PE_Video {")
+(dst/"rx_video.h").write_text(video[first:video.index("};", first)+2]+";\n")
 for name,subdir,begin,end,extra in [
     ("device_tree.h","pexpert","#include <stdbool.h>","#include <sys/appleapiopts.h>",""),
     ("device_tree.c","gen","#include <pexpert/protos.h>","#include <sys/types.h>",'#include "device_tree.h"')]:
@@ -25,7 +30,7 @@ PY
 flags=(-std=gnu11 -O2 -m64 -mno-red-zone -mgeneral-regs-only -fpie -ffreestanding
        -fno-stack-protector -fno-builtin -fno-asynchronous-unwind-tables
        -ffunction-sections -fdata-sections -fcf-protection=branch -Wall -Werror
-       -I"$pe" -Ixnu/pe -Ilinux)
+       -I"$pe" -Ixnu/pe -Ilinux -I"$XNU_SRC/pexpert")
 cc "${flags[@]}" -c "$pe/device_tree.c" -o "$pe/device_tree.o"
 cc "${flags[@]}" -c xnu/pe/start.c -o "$pe/start.o"
 ld -m elf_x86_64 --gc-sections --no-undefined -T xnu/pe/layout.ld \
@@ -37,7 +42,7 @@ python3 - "$pe/platform.bin" "$OUT/modules/pe_hash.h" <<'PY'
 import hashlib, sys
 from pathlib import Path
 image=Path(sys.argv[1]).read_bytes()
-if len(image)>12288 or image[:4]!=bytes.fromhex("f30f1efa"):
+if len(image)>20480 or image[:4]!=bytes.fromhex("f30f1efa"):
     raise SystemExit("Invalid fixed guest entry")
 checksum=hashlib.sha256(image).digest()
 Path(sys.argv[2]).write_text("#define RX_PE_BYTES %d\n#define RX_PE_SHA256 {%s}\n" %

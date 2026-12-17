@@ -9,7 +9,7 @@ case ${1:-} in
     ''|--vm) ;;
     *) echo "Usage: bash tools/check.sh [--vm]" >&2; exit 2 ;;
 esac
-for script in boot/*.sh host/*.sh mac/*.sh tools/*.sh vm/*.sh vm/init ryxunx-diag; do
+for script in boot/*.sh host/*.sh mac/*.sh tools/*.sh vm/*.sh vm/init vm/venus-init ryxunx-diag; do
     bash -n "$script"
 done
 mkdir -p "$OUT"
@@ -17,7 +17,10 @@ bash tools/fetch.sh --xnu
 python3 -m unittest discover -s tests -v
 cc -std=gnu11 -Wall -Wextra -Werror -O2 xnu/topology_test.c -o "$OUT/topology"
 "$OUT/topology"
+cc -std=gnu11 -Wall -Wextra -Werror -O2 xnu/xsave_test.c -o "$OUT/xsave-test"
+"$OUT/xsave-test"
 bash tools/pe-test.sh
+bash tools/console-test.sh
 bash tools/display.sh
 bash boot/build.sh
 if [[ -n ${XNU_IMAGE:-} ]]; then "$OUT/inspect-xnu" "$XNU_IMAGE"; fi

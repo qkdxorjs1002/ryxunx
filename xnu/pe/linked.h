@@ -1,0 +1,64 @@
+/* SPDX-License-Identifier: APSL-2.0 */
+/* Runs only in the measured, diskless Linux VM test. All entry addresses
+ * come from the linked kernel at build time, never from the mailbox. */
+#include <pexpert/i386/boot.h>
+#include "rx_video.h"
+
+#define RX_FN(name, signature) ((signature)RX_XNU_##name)
+#define RX_VM_MIN 0xffffff8000000000ULL
+#define RX_ARGS (RX_PLATFORM + RX_PLATFORM_TEXT + RX_PLATFORM_CONST + 4096)
+_Static_assert(sizeof(boot_args) == 4096, "Tahoe boot arguments");
+_Static_assert(RX_XNU_TREE_ALIAS > RX_VM_MIN + RX_XNU_BYTES, "tree alias");
+
+static int linked_platform(struct rx_boot_record *r, int first)
+{
+    boot_args *ba = (boot_args *)RX_ARGS;
+    void (*init)(int, void *) = RX_FN(PE_init_platform, void (*)(int, void *));
+    const char *(*args)(void) = RX_FN(PE_boot_args, const char *(*)(void));
+    int (*parse)(const char *, void *, int) =
+        RX_FN(PE_parse_boot_argn, int (*)(const char *, void *, int));
+    int (*console)(struct PE_Video *) =
+        RX_FN(PE_current_console, int (*)(struct PE_Video *));
+    struct PE_Video video;
+    const char key[] = "ryxunx_cpus=";
+    if (!r->expected_cpus || r->expected_cpus > 99 || r->portrait > 1)
+        return 20;
+    if (first) {
+        ba->Revision = kBootArgsRevision;
+        ba->Version = kBootArgsVersion;
+        ba->efiMode = 64;
+        ba->deviceTreeP = RX_XNU_TREE_ALIAS - RX_VM_MIN + RX_BOOT_SLOT +
+                          offsetof(struct rx_boot_record, tree);
+        ba->deviceTreeLength = r->length;
+        ba->Video.v_display = GRAPHICS_MODE;
+        ba->Video.v_baseAddr = RX_VIDEO_PA;
+        ba->Video.v_width = r->portrait ? 1600 : 2560;
+        ba->Video.v_height = r->portrait ? 2560 : 1600;
+        ba->Video.v_rowBytes = ba->Video.v_width * 4;
+        ba->Video.v_depth = 32;
+        ba->Video.v_rotate = r->portrait;
+        unsigned int i = 0;
+        for (; i < sizeof(key)-1; i++) ba->CommandLine[i] = key[i];
+        if (r->expected_cpus >= 10) ba->CommandLine[i++] = '0' + r->expected_cpus/10;
+        ba->CommandLine[i++] = '0' + r->expected_cpus%10;
+        ba->CommandLine[i] = 0;
+        init(0, ba);
+    }
+    if (args() != ba->CommandLine || ba->deviceTreeLength != r->length)
+        return 21;
+    r->parsed_cpus = 0;
+    if (!parse("ryxunx_cpus", &r->parsed_cpus, sizeof(r->parsed_cpus)) ||
+        r->parsed_cpus != r->expected_cpus)
+        return 22;
+    if (console(&video) || video.v_rotate != r->portrait ||
+        video.v_rowBytes != ba->Video.v_rowBytes || video.v_depth != 32 ||
+        video.v_width != 2560 || video.v_height != 1600 ||
+        video.v_baseAddr != RX_VIDEO_PA || video.v_display != GRAPHICS_MODE)
+        return 23;
+    r->video_width = video.v_width;
+    r->video_height = video.v_height;
+    r->darwin = *(const volatile unsigned int *)RX_XNU_version_major;
+    return r->darwin == 25 ? 0 : 24;
+}
+#define SecureDTLookupEntry RX_FN(SecureDTLookupEntry, __typeof__(&SecureDTLookupEntry))
+#define SecureDTGetProperty RX_FN(SecureDTGetProperty, __typeof__(&SecureDTGetProperty))

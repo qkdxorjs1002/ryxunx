@@ -1,13 +1,65 @@
 # ryxunx
 
-Experimental x86_64 port of [xnulinux](https://github.com/AFK-surf/xnulinux)
-for the GPD Pocket 4. Linux owns the devices. The target is Intel macOS
-Tahoe. The hosted macOS desktop is **not bootable yet**.
+GPD Pocket 4(G1628-04)에서 [XNULinux](https://github.com/AFK-surf/xnulinux)를
+x86_64로 옮기는 실험 프로젝트입니다. Linux가 하드웨어를 관리하고, XNU가 FKI를 통해
+메모리·시간·저장장치·네트워크·화면을 사용하는 구조를 따릅니다.
+기준 소스는 [Tahoe용 공개 XNU 12377.121.6](https://github.com/apple-oss-distributions/xnu/tree/xnu-12377.121.6)입니다.
 
-The visible VM test boots **Linux** and exercises the FKI module, KMS presentation,
-USB and touch input, and virtual network devices. It does not contain macOS.
-Run only in an isolated development environment. No Apple installer, SDK, system
-disk, or proprietary extension is included.
+**현재는 VM 전용입니다.** Linux가 공개 XNU의 초기 플랫폼 코드를 실행하는 단계까지 검증했습니다.
+Linux 위에서 설치된 Tahoe 데스크톱의 반복 부팅과 실제 장치 검증은 남아 있습니다.
+이 저장소에는 실기 설치 도구, Apple 시스템 이미지, SDK, KDK, 서명 키가 없습니다.
 
-The Linux code is GPL-2.0-only. The xnu-vt patch is based on xnulinux by
-Heyang Zhou and contributors. See `sources.env` and upstream's `LICENSE`.
+## 시작하기
+
+[Windows·WSL 시험 안내](docs/windows.ko.md) · [Mac 빌드와 KDK](docs/mac.ko.md) ·
+[진단 ZIP 수집](docs/diagnostics.ko.md) · [대상 하드웨어](profiles/g1628-04.json)
+
+Windows의 WSL2 Debian 13, WSLg와 KVM을 사용하는 환경에서 아래 명령을 실행합니다.
+첫 준비가 끝난 환경에서는 `setup`을 생략합니다.
+
+```powershell
+.\Run-VM.cmd setup
+.\Run-VM.cmd probe
+.\Run-VM.cmd check --mirror
+```
+
+시험 창은 QEMU의 GTK 화면에 표시됩니다. 기본 Linux 시험은 임시 디스크와 가상 장치만
+사용합니다. 공개 XNU를 연결하려면 직접 만든 커널을 준비하고
+[`--open-xnu` 절차](docs/windows.ko.md)를 따릅니다. `Collect.cmd`는 결과를 로컬에서
+분류해 공유 전 검토할 수 있는 ZIP을 만듭니다.
+
+## 검증 범위
+
+| 영역 | 실제로 확인한 동작 | 남은 검증 |
+|---|---|---|
+| Linux와 XNU | 별도 페이지 테이블에서 직접 연결한 Darwin 25의 PE 초기화, 부트 인수, SecureDT, 콘솔 정보, 24개 CPU 진입·복귀 | XNU 스케줄러, BSD, 루트 볼륨, launchd까지 통합 |
+| AMD 부팅 | 별도 VM에서 AMD 1Ah, 12코어·24스레드와 APIC 주소 32개, 2,432바이트 AVX-512 문맥 처리, 커널 스레드 19개 | Apple 암호 서비스와 확장을 포함한 일치하는 개발용 커널 모음 |
+| 실제 macOS | 별도 Intel 프로필 VM에서 Apple 복구 시스템의 WindowServer, 디스크 유틸리티, Tahoe 설치 앱 실행 | 설치 완료, 데스크톱과 앱, 재부팅, 장시간 안정성 |
+| 네트워크 | FKI를 통과한 가상 이더넷·WPA2 양방향 통신, 가상 BLE 광고와 GATT 읽기 | AX210, RTL8125, Bluetooth 컨트롤러의 macOS 연동 |
+| 전원 | 가상 ACPI 배터리, 전원 버튼으로 s2idle 복귀, S3 복귀, 동일한 PE 세션과 디스크 재확인 | 실제 대기 소비 전력, 충전 상태 전환, macOS 전원 서비스 |
+| 그래픽 | Radeon 890M에서 Vulkan 계산·래스터화, Metal 중간 코드의 변환과 계산 결과를 VM에서 확인 | macOS Metal 앱에서 Radeon까지의 전체 경로, WSL 공유 메모리 |
+| 화면·입력 | 두 방향의 2560×1600 논리 화면, 144Hz 가상 모드, 1920×1080 두 번째 출력, USB와 가상 터치 입력 | 실제 HDMI, HSX0324 패널, NVTK0603 터치, USB 절전 유지 |
+
+부팅을 구분해야 합니다. `check`의 Linux 테스트, `development`의 디스크 없는 개발 커널,
+`tahoe`의 독립적인 Apple 복구 환경은 서로 다른 시험입니다. GitHub Actions의 Intel Mac에서
+실행한 Finder·Dock·AppKit·Metal 검사도 러너 자체에 대한 결과입니다.
+복구 화면이나 커널 배너 한 번만으로 실기 단계로 넘어가지 않습니다.
+
+## 현재 제약
+
+- 암호 모듈이 없는 단독 공개 XNU는 `vm_map_store_crypto_init`에서 정지합니다.
+  등록되지 않은 서비스를 성공으로 처리하지 않습니다.
+- QEMU의 xHCI는 절전 복귀 중 재초기화됩니다. 키보드와 포인터는 복귀 후 다시 시험합니다.
+- WSL의 D3D12 기반 Vulkan 드라이버는 시험용입니다. 호스트 메모리 공유 경로의 실패와
+  별도 전송 경로의 성공을 구분합니다.
+- 진단 ZIP은 장치 분류와 수치, 알려진 이벤트만 포함합니다. 설치 파일, 원시 직렬 로그,
+  메모리와 화면 캡처는 공개 저장소에 올리지 마세요.
+
+## 소스와 라이선스
+
+Linux 모듈과 시험 코드는 [GPL-2.0](COPYING)을 따릅니다. Apple 공개 소스 기반 코드는
+[APSL-2.0](xnu/APSL-2.0.txt)을 따릅니다. 파일별 SPDX 표시와 의존 프로젝트의 라이선스를
+참조하세요. [XNULinux](https://github.com/AFK-surf/xnulinux)의 FKI·화면·그래픽 코드를 사용하며,
+x86 전환부에는 [David-Birk의 M0](https://github.com/David-Birk/xnulinux-x86/tree/c9e3d281cbdce0f77ea46c1d562e35bbcb3728a6/m0/stage1)의
+별도 주소 공간 전환 코드를 사용합니다. 원본 버전은 [sources.env](sources.env)와
+[전환부 빌드 스크립트](tools/world.sh)에 고정돼 있습니다.

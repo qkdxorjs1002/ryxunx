@@ -11,16 +11,17 @@ SECTIONS {
         KEEP(*(.text.entry))
         *(.text .text.*)
     } :text
-    ASSERT(SIZEOF(.text) <= 4096, "XNU early platform text too large")
-    . = 0xffffff8100101000;
+    ASSERT(SIZEOF(.text) <= 8192, "XNU early platform text too large")
+    . = 0xffffff8100102000;
     .rodata : { *(.rodata .rodata.*) } :constants
     ASSERT(SIZEOF(.rodata) <= 4096, "XNU early platform constants too large")
-    . = 0xffffff8100102000;
+    . = 0xffffff8100103000;
     .data : {
         BYTE(0)
         *(.data .data.*)
         *(.bss .bss.* COMMON)
     } :data
+    /* The last page is reserved for the linked boot_args page. */
     ASSERT(SIZEOF(.data) <= 4096, "XNU early platform data too large")
     /DISCARD/ : { *(.comment .note* .eh_frame*) }
 }

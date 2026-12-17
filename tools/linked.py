@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: APSL-2.0
+"""Bind the VM-only PE program to a specific public development XNU build."""
+from pathlib import Path
+import argparse
+import hashlib
+import os
+import struct
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from boot.fileset import (EXEC, LC_SEGMENT, PAGE, SECTION, SEG, VM, Segment,
+                          check, commands, nonoverlap)
+from boot.observe import symbols
+from tools.unseal import LIMIT, validate
+
+FUNCTIONS = ("PE_init_platform", "PE_boot_args", "PE_parse_boot_argn",
+             "SecureDTLookupEntry", "SecureDTGetProperty", "PE_current_console")
+LATE = {"DTRootNode":8, "DTSize":8, "DTEnd":8, "DTInitialized":4}
+DATA = ("version_major", *LATE)
+ALIAS = VM + 0x1a000000
+
+
+def layout(image):
+    segments = {}
+    text = {}
+    for kind, pos, length in commands(image, 0, EXEC):
+        if kind != LC_SEGMENT:
+            continue
+        check(length >= SEG.size, "short segment")
+        _, _, raw, va, span, offset, size, maxperm, perms, count, _ = SEG.unpack_from(image, pos)
+        name = raw.rstrip(b"\0")
+        check(name and name not in segments and SEG.size+count*SECTION.size == length,
+              "segment name or section count")
+        check(VM+0x100000 <= va <= va+span <= VM+0x10000000 and
+              (va | span | offset) % PAGE == 0, "unaligned or invalid VM region")
+        check(0 <= size <= span and offset+size <= len(image), "bad file range")
+        check(not perms & ~maxperm and maxperm in (1, 3, 5), "invalid permissions")
+        segments[name] = Segment(name, va, span, offset, size, maxperm, perms)
+        for i in range(count):
+            section = SECTION.unpack_from(image, pos + SEG.size + i*SECTION.size)
+            sec, owner, addr, extent, start = section[:5]
+            check(owner.rstrip(b"\0") == name and va <= addr <= addr+extent <= va+span,
+                  "invalid section range")
+            if name in (b"__TEXT", b"__HIB") and sec.rstrip(b"\0") == b"__text":
+                # Intel XNU places memcpy and other early code in __HIB.
+                # Its following boot tables and descriptors remain NX.
+                check(name not in text and (perms == 5 or name == b"__HIB")
+                      and section[8] & 0x80000000 and start == offset + addr-va and
+                      start + extent <= offset + size and extent, "bad text section")
+                text[name] = (addr, addr+extent)
+            elif name == b"__HIB" and extent:
+                check(name in text and addr >= (text[name][1]+PAGE-1) & -PAGE,
+                      "HIB data overlaps text page")
+    check(len(text) == 2 and all(x in segments for x in (b"__DATA", b"__DATA_CONST", b"__HIB", b"__LINKEDIT")),
+          "expected XNU kernel layout")
+    nonoverlap(segments.values(), memory=True)
+    nonoverlap(segments.values(), memory=False)
+    data = segments[b"__DATA"]
+    check(data.perm == 3 and data.span, "expected writable non-executable kernel data")
+    low = min(s.addr for s in segments.values() if s.span)
+    high = max(s.addr+s.span for s in segments.values() if s.span)
+    check(low == VM + 0x100000 and 0 < high-low <= LIMIT, "unexpected staging range")
+    # Mirror macho_copy into the zero-filled region reserved by fki_image_reserve.
+    staged = bytearray(high-low)
+    for s in segments.values():
+        if s.size:
+            staged[s.addr-low:s.addr-low+s.size] = image[s.offset:s.offset+s.size]
+    return low, staged, text, data, segments[b"__DATA_CONST"]
+
+
+def header(path, expected):
+    check(path.name in ("kernel.development", "kernel.compile-check") and path.is_file()
+          and not path.is_symlink() and path.stat().st_size <= LIMIT, "expected local XNU build")
+    image = path.read_bytes()
+    validate(image, expected)
+    check(b"Darwin Kernel Version 25.5.0:" in image, "unexpected development kernel version")
+    low, staged, text, data, const = layout(image)
+    first, end = text[b"__TEXT"]
+    hib, hib_end = text[b"__HIB"]
+    required = {"_"+n for n in FUNCTIONS+DATA}
+    table = {}
+    for name, address in symbols(path):
+        if name in required or name == "_rx_fki_console_write":
+            check(name not in table, "ambiguous kernel entry")
+            table[name] = address
+    check(required <= set(table), "missing platform symbols")
+    check(all(first <= table["_"+name] < end for name in FUNCTIONS), "unexpected PE entry")
+    console = table.get("_rx_fki_console_write")
+    check(console is None or first <= console < end, "unexpected XNU console entry")
+    page = table["_DTRootNode"] & -PAGE
+    check(const.addr <= page and page + PAGE <= const.addr + const.span and const.perm == 1,
+          "unexpected late-read-only segment")
+    fields = sorted((table["_"+k], size) for k, size in LATE.items())
+    check(all(page <= a and a+n <= page+PAGE and not a % n for a,n in fields) and
+          all(a+n <= b for (a,n), (b,_) in zip(fields,fields[1:])),
+          "unsupported late-read-only DT fields")
+    version = table["_version_major"] - low
+    check(0 <= version <= len(staged)-4 and struct.unpack_from("<I", staged, version)[0] == 25,
+          "incorrect Darwin version")
+    check(path.read_bytes() == image, "kernel changed during measurement")
+    digest = ",".join(hex(v) for v in hashlib.sha256(staged).digest())
+    entries = {"LOW":low, "BYTES":len(staged), "CODE":first & -PAGE,
+               "HIB":hib & -PAGE, "HIB_END":(hib_end+PAGE-1) & -PAGE,
+               "CODE_END":(end+PAGE-1) & -PAGE, "RW":data.addr, "RW_END":data.addr+data.span,
+               "TREE_ALIAS":ALIAS, "LATE":page, **{k[1:]:v for k,v in table.items()}}
+    return ("#define RX_LINKED 1\n#define RX_STAGED_SHA256 {" + digest + "}\n" +
+            f"#define RX_HAS_CONSOLE {int(console is not None)}\n" +
+            "".join(f"#define RX_XNU_{key} {value:#x}ULL\n"
+                    for key, value in sorted(entries.items())))
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("output", type=Path)
+    args = cli.parse_args()
+    mode = os.environ.get("RX_LINKED", "0")
+    check(mode in ("0", "1"), "RX_LINKED must be 0 or 1")
+    if mode == "1":
+        data = header(Path(os.environ["XNU_IMAGE"]), os.environ["XNU_SHA256"])
+        print("RX measured self-built Darwin 25 development kernel for VM-only platform test")
+    else:
+        data = "#define RX_LINKED 0\n#define RX_HAS_CONSOLE 0\n"
+    args.output.write_text(data, encoding="ascii")

@@ -4,14 +4,16 @@
  * Switch layout and descriptor handling adapted from David-Birk,
  * xnulinux-x86/m0/stage1 (2026, GPL-2.0-only), pinned by tools/world.sh.
  *
- * This is a cooperative kernel transition, not a security boundary. Only
- * the built-in routine from rx_foreign.inc executes in the foreign space.
- * Neither arbitrary entry points nor Linux pointers are accepted from users.
+ * This cooperative kernel transition is not a security boundary. Execution
+ * begins at the built-in routine from rx_foreign.inc. Only a build bound
+ * to a measured public kernel can enter that kernel's PE functions.
+ * No user-supplied entry points or Linux pointers.
  */
 #include <linux/cpu.h>
 #include <linux/dmi.h>
 #include <linux/io.h>
 #include <linux/mm.h>
+#include <linux/miscdevice.h>
 #include <linux/module.h>
 #include <linux/random.h>
 #include <linux/sched.h>
@@ -28,6 +30,7 @@
 #include "fki_image.h"
 #include "m0.h"
 #include "pe_hash.h"
+#include "rx_linked.h"
 #include "rx_tree.h"
 
 #define RX_FIXTURE 0xffffff8000100000UL
@@ -45,6 +48,9 @@ struct rx_world {
 	struct fki_region channel;
 	struct fki_image_view image;
 	void *platform;
+	void *private_data, *video;
+	void *dt_page;
+	u64 *dt_pte;
 	struct list_head tables;
 	u64 *root;
 	bool five;
@@ -64,6 +70,49 @@ static unsigned long last_usable;
 module_param(last_usable, ulong, 0444);
 static int pack_percent = -1;
 module_param(pack_percent, int, 0444);
+static bool portrait;
+module_param(portrait, bool, 0444);
+static unsigned int linked_major;
+module_param(linked_major, uint, 0444);
+
+/* fki_image_publish remains immutable. Only the world sees a private
+ * copy of the development kernel's mutable data. All other build modes
+ * retain the original read-only, non-executable staging contract. */
+static int prepare_image(struct rx_world *w)
+{
+#if RX_LINKED
+	static const u8 expected[SHA256_DIGEST_SIZE] = RX_STAGED_SHA256;
+	u8 measured[SHA256_DIGEST_SIZE];
+
+	if (!w->image.lease || w->image.low != RX_XNU_LOW || w->image.bytes != RX_XNU_BYTES)
+		return -EKEYREJECTED;
+	sha256(w->image.base, w->image.bytes, measured);
+	if (memcmp(expected, measured, sizeof(expected)))
+		return -EKEYREJECTED;
+	w->private_data = vmalloc(RX_XNU_RW_END - RX_XNU_RW);
+	w->dt_page = vmalloc(PAGE_SIZE);
+	w->video = vzalloc(RX_VIDEO_BYTES);
+	if (!w->private_data || !w->dt_page || !w->video)
+		return -ENOMEM;
+	memcpy(w->dt_page, w->image.base + (RX_XNU_LATE - RX_XNU_LOW), PAGE_SIZE);
+	memcpy(w->private_data, w->image.base + (RX_XNU_RW - RX_XNU_LOW),
+	       RX_XNU_RW_END - RX_XNU_RW);
+#endif
+	return 0;
+}
+
+static const void *image_page(struct rx_world *w, unsigned long off)
+{
+#if RX_LINKED
+	unsigned long addr = w->image.low + off;
+
+	if (addr == RX_XNU_LATE)
+		return w->dt_page;
+	if (addr >= RX_XNU_RW && addr < RX_XNU_RW_END)
+		return w->private_data + (addr - RX_XNU_RW);
+#endif
+	return w->image.base + off;
+}
 
 static u64 *table_alloc(struct rx_world *w)
 {
@@ -97,6 +146,10 @@ static int map(struct rx_world *w, unsigned long va, u64 pa, u64 prot)
 	if (*slot)
 		return -EEXIST;
 	*slot = pa | prot;
+#if RX_LINKED
+	if (va == RX_XNU_LATE)
+		w->dt_pte = slot;
+#endif
 	return 0;
 }
 
@@ -149,10 +202,32 @@ static int build_space(struct rx_world *w)
 		return rc;
 	if (!w->image.bytes || !PAGE_ALIGNED(w->image.bytes))
 		return -EINVAL;
-	for (i = 0; i < w->image.bytes; i += PAGE_SIZE) {
-		unsigned long pfn = vmalloc_to_pfn(w->image.base + i);
+#if RX_LINKED
+	rc = map(w, RX_XNU_TREE_ALIAS, w->channel.pa, RX_DATA);
+	if (rc)
+		return rc;
+	for (i = 0; i < RX_VIDEO_BYTES; i += PAGE_SIZE) {
+		unsigned long pfn = vmalloc_to_pfn(w->video + i);
 
-		rc = map(w, w->image.low + i, PFN_PHYS(pfn), RX_DATA);
+		rc = map(w, (0xffffff8000000000UL | RX_VIDEO_PA) + i,
+			 PFN_PHYS(pfn), RX_WRITE);
+		if (rc)
+			return rc;
+	}
+#endif
+	for (i = 0; i < w->image.bytes; i += PAGE_SIZE) {
+		unsigned long pfn = vmalloc_to_pfn(image_page(w, i));
+		u64 prot = RX_DATA;
+
+		addr = w->image.low + i;
+#if RX_LINKED
+		if ((addr >= RX_XNU_CODE && addr < RX_XNU_CODE_END) ||
+		    (addr >= RX_XNU_HIB && addr < RX_XNU_HIB_END))
+			prot = RX_RO;
+		if ((addr >= RX_XNU_RW && addr < RX_XNU_RW_END) || addr == RX_XNU_LATE)
+			prot = RX_WRITE;
+#endif
+		rc = map(w, addr, PFN_PHYS(pfn), prot);
 		if (rc)
 			return rc;
 	}
@@ -294,6 +369,34 @@ static int supply_disk(struct rx_boot_record *r)
 	return 0;
 }
 
+#if RX_LINKED
+/* SecureDTInit populates four SECURITY_READ_ONLY_LATE fields. Check
+ * the entire private page against the original plus only those writes.
+ * This world is inactive, not global, and reloaded with a flushing CR3
+ * on every subsequent visit. */
+static int lock_tree_page(struct rx_world *w, const struct rx_boot_record *r)
+{
+	u64 tree = RX_XNU_TREE_ALIAS + RX_BOOT_SLOT + offsetof(struct rx_boot_record, tree);
+	void *expected;
+	int rc = 0;
+
+	if (!w->dt_pte || !(*w->dt_pte & _PAGE_RW))
+		return -EINVAL;
+	WRITE_ONCE(*w->dt_pte, (*w->dt_pte & PTE_PFN_MASK) | RX_DATA);
+	expected = kmemdup(w->image.base + (RX_XNU_LATE - RX_XNU_LOW), PAGE_SIZE, GFP_KERNEL);
+	if (!expected)
+		return -ENOMEM;
+	*(u64 *)(expected + (RX_XNU_DTRootNode - RX_XNU_LATE)) = tree;
+	*(u64 *)(expected + (RX_XNU_DTSize - RX_XNU_LATE)) = r->length;
+	*(u64 *)(expected + (RX_XNU_DTEnd - RX_XNU_LATE)) = tree + r->length;
+	*(u32 *)(expected + (RX_XNU_DTInitialized - RX_XNU_LATE)) = 1;
+	if (memcmp(expected, w->dt_page, PAGE_SIZE))
+		rc = -EIO;
+	kfree(expected);
+	return rc;
+}
+#endif
+
 static long verify_platform(void *arg)
 {
 	struct rx_world *w = arg;
@@ -305,6 +408,9 @@ static long verify_platform(void *arg)
 	w->ctl->for_cr3 = virt_to_phys(w->root);
 	memset(r, 0, sizeof(*r));
 	r->expected_cpus = fki_num_cpus();
+	r->portrait = portrait;
+	r->draw_console = RX_HAS_CONSOLE && (visited_cpus + 1 == r->expected_cpus);
+	r->session = get_random_u64() | 1ULL;
 	r->expected_tsc = (u64)tsc_khz * 1000;
 	r->expected_abi = fki_version();
 	r->expected_image = w->image.bytes;
@@ -317,8 +423,20 @@ static long verify_platform(void *arg)
 	    r->family != cpu_data(cpu).x86 || r->amd != (cpu_data(cpu).x86_vendor == X86_VENDOR_AMD)) {
 		pr_err("ryxunx: platform entry failed, status=%llu vector=%llu\n",
 		       w->ctl->status, w->ctl->fault_vec);
+#if RX_LINKED
+		pr_err("ryxunx: development PE guest rip=%llx va=%llx err=%llx\n",
+		       w->ctl->fault_rip, w->ctl->fault_cr2, w->ctl->fault_err);
+#endif
 		return -EIO;
 	}
+#if RX_LINKED
+	if (!visited_cpus && lock_tree_page(w, r))
+		return -EIO;
+	if (r->darwin != 25 || r->parsed_cpus != r->expected_cpus ||
+	    r->video_width != 2560 || r->video_height != 1600 || r->portrait != portrait)
+		return -EPROTO;
+	linked_major = r->darwin;
+#endif
 	/* The guest yields before each host operation. FKI can sleep here
 	 * because visit() has restored Linux's stack, tables and interrupts. */
 	if (r->request != RX_REQUEST_POWER)
@@ -329,7 +447,8 @@ static long verify_platform(void *arg)
 		return -EIO;
 	if (visit(w->ctl) || r->request != RX_REQUEST_GPT)
 		return -EPROTO;
-	if (supply_disk(r) || visit(w->ctl) || r->request != RX_REQUEST_FINISHED)
+	if (supply_disk(r) || visit(w->ctl) || r->request != RX_REQUEST_FINISHED ||
+	    (r->draw_console && r->console_frames != 1))
 		return -EIO;
 	last_usable = r->last_usable;
 	pack_percent = r->power.percent;
@@ -354,7 +473,7 @@ static long verify_pages(void *arg)
 	descriptor_tables(w->ctl);
 	for (cycle = 0; cycle < 2; ++cycle) {
 		for (off = 0; off < w->image.bytes; off += PAGE_SIZE) {
-			const u64 *page = w->image.base + off;
+			const u64 *page = image_page(w, off);
 			u64 expected = switches + 1;
 			unsigned int i;
 			int rc;
@@ -380,11 +499,166 @@ static long verify_pages(void *arg)
 	return 0;
 }
 
+static struct rx_world active;
+static DEFINE_MUTEX(video_lock);
+#if RX_HAS_CONSOLE
+/* The upstream viewer consumes an immutable XRGB image followed by
+ * a 16-byte frame descriptor. No mmap, writes or host pointers. */
+struct rx_snapshot {
+	u8 pixels[RX_VIDEO_BYTES];
+	u64 seq;
+	u32 width, height;
+};
+static atomic_t snapshot_open = ATOMIC_INIT(0);
+
+static int console_open(struct inode *inode, struct file *file)
+{
+	struct rx_boot_record *r = active.channel.va + RX_BOOT_SLOT;
+	struct rx_snapshot *s;
+
+	BUILD_BUG_ON(sizeof(*s) != RX_VIDEO_BYTES + 16);
+	if (atomic_cmpxchg(&snapshot_open, 0, 1))
+		return -EBUSY;
+	s = vmalloc(sizeof(*s));
+	if (!s) {
+		atomic_set(&snapshot_open, 0);
+		return -ENOMEM;
+	}
+	mutex_lock(&video_lock);
+	if (r->request != RX_REQUEST_FINISHED || r->console_frames != r->wake_count + 1) {
+		mutex_unlock(&video_lock);
+		vfree(s);
+		atomic_set(&snapshot_open, 0);
+		return -EAGAIN;
+	}
+	memcpy(s->pixels, active.video, sizeof(s->pixels));
+	s->seq = (u64)r->console_frames * 2;
+	s->width = r->video_width;
+	s->height = r->video_height;
+	mutex_unlock(&video_lock);
+	file->private_data = s;
+	return nonseekable_open(inode, file);
+}
+
+static ssize_t console_read(struct file *file, char __user *out, size_t len, loff_t *pos)
+{
+	return simple_read_from_buffer(out, len, pos, file->private_data,
+				       sizeof(struct rx_snapshot));
+}
+
+static int console_release(struct inode *inode, struct file *file)
+{
+	vfree(file->private_data);
+	atomic_set(&snapshot_open, 0);
+	return 0;
+}
+static const struct file_operations console_ops = {
+	.owner = THIS_MODULE, .open = console_open, .read = console_read, .release = console_release,
+};
+static struct miscdevice console_dev = {
+	.minor = MISC_DYNAMIC_MINOR,
+	.name = "ryxunx-console",
+	.fops = &console_ops,
+	.mode = 0400,
+};
+#endif
+
+static unsigned int sleep_cycles, pm_failures;
+module_param(sleep_cycles, uint, 0444);
+module_param(pm_failures, uint, 0444);
+
+/* Synchronous PE visits only. There are no background vCPUs or outstanding
+ * I/O at the point of registration. The PM core serializes notifications
+ * with unregistration, which must precede freeing any world storage. */
+static long advance_power(void *arg)
+{
+	bool resume = *(bool *)arg;
+	struct rx_world *w = &active;
+	struct rx_boot_record *r = w->channel.va + RX_BOOT_SLOT;
+
+	if (r->request != (resume ? RX_REQUEST_PARKED : RX_REQUEST_FINISHED) ||
+	    r->wake_count != sleep_cycles)
+		return -EPROTO;
+	if (fki_power_read(&r->power))
+		return -EIO;
+	r->ticks = fki_counter();
+	r->frequency = fki_counter_frequency();
+	descriptor_tables(w->ctl);
+	w->ctl->for_cr3 = virt_to_phys(w->root);
+	w->ctl->mode = 1;
+	r->request = resume ? RX_REQUEST_WAKE : RX_REQUEST_PARK;
+	if (visit(w->ctl))
+		return -EIO;
+	if (!resume)
+		return r->request == RX_REQUEST_PARKED ? 0 : -EPROTO;
+	if (r->request != RX_REQUEST_CHECK_DISK || supply_disk(r) ||
+	    visit(w->ctl) || r->request != RX_REQUEST_FINISHED ||
+	    r->wake_count != sleep_cycles + 1 || last_usable != r->last_usable ||
+	    (RX_HAS_CONSOLE && r->console_frames != r->wake_count + 1))
+		return -EIO;
+	pack_percent = r->power.percent;
+	return 0;
+}
+
+static int pm_visit(bool resume)
+{
+	int rc;
+
+	mutex_lock(&video_lock);
+	cpus_read_lock();
+	/* Descriptor state may have been reconstructed by Linux on wake. */
+	rc = work_on_cpu(cpumask_first(cpu_online_mask), advance_power, &resume);
+	cpus_read_unlock();
+	mutex_unlock(&video_lock);
+	if (rc) {
+		pm_failures++;
+		pr_err("ryxunx: %s platform transaction failed (%d)\n",
+		       resume ? "resume" : "suspend", rc);
+	}
+	return rc;
+}
+
+static int prepare_sleep(void)
+{
+	return pm_visit(false);
+}
+
+static void leave_sleep(void)
+{
+	if (!pm_visit(true))
+		sleep_cycles++;
+}
+
+static const struct fki_sleep_ops power_ops = {
+	.prepare = prepare_sleep,
+	.resume = leave_sleep,
+};
+
+static void release_world(struct rx_world *w)
+{
+	struct page *p, *next;
+
+	list_for_each_entry_safe(p, next, &w->tables, lru) {
+		list_del(&p->lru);
+		__free_page(p);
+	}
+	if (w->region)
+		__free_pages(w->region, M0_REGION_ORDER);
+	if (w->channel.handle)
+		fki_contig_free(&w->channel);
+	vfree(w->platform);
+	vfree(w->private_data);
+	vfree(w->dt_page);
+	vfree(w->video);
+	if (w->image.lease)
+		fki_image_put(&w->image);
+	else
+		vfree(w->image.base);
+}
+
 static int __init rx_machine_init(void)
 {
-	struct rx_world w = {};
-	struct page *p, *next;
-	void *fixture = NULL;
+	struct rx_world *w = &active;
 	int rc;
 
 	BUILD_BUG_ON(sizeof(struct rx_mailbox) != 40 || PAGE_SHIFT != 12 ||
@@ -395,56 +669,66 @@ static int __init rx_machine_init(void)
 	    !dmi_match(DMI_PRODUCT_NAME, "ryxunx-fki-test") ||
 	    !boot_cpu_has(X86_FEATURE_NX) || fki_version() != FKI_VERSION)
 		return -ENODEV;
-	INIT_LIST_HEAD(&w.tables);
-	rc = fki_image_lock(&w.image);
+	INIT_LIST_HEAD(&w->tables);
+	rc = fki_image_get(&w->image);
 	if (rc == -ENODATA) {
-		fixture = vzalloc(16 * PAGE_SIZE);
+		void *fixture = vzalloc(16 * PAGE_SIZE);
+
 		if (!fixture)
 			return -ENOMEM;
 		get_random_bytes(fixture, 16 * PAGE_SIZE);
-		w.image = (struct fki_image_view){fixture, RX_FIXTURE, 16 * PAGE_SIZE};
+		w->image = (struct fki_image_view){.base = fixture,
+			.low = RX_FIXTURE, .bytes = 16 * PAGE_SIZE};
 	} else if (rc) {
 		return rc;
 	}
-	rc = load_platform(&w);
+	rc = load_platform(w);
 	if (!rc)
-		rc = fki_contig_alloc(PAGE_SIZE, &w.channel);
+		rc = prepare_image(w);
 	if (!rc)
-		rc = build_space(&w);
+		rc = fki_contig_alloc(PAGE_SIZE, &w->channel);
+	if (!rc)
+		rc = build_space(w);
 	if (!rc) {
 		unsigned int cpu;
 
 		cpus_read_lock();
-		/* Serial for now. Each test must run on the named CPU, using
-		 * that CPU's descriptor tables and APIC identity. */
 		for_each_online_cpu(cpu) {
-			rc = work_on_cpu(cpu, verify_platform, &w);
+			rc = work_on_cpu(cpu, verify_platform, w);
 			if (rc)
 				break;
 		}
 		if (!rc)
-			rc = work_on_cpu(cpumask_first(cpu_online_mask), verify_pages, &w);
+			rc = work_on_cpu(cpumask_first(cpu_online_mask), verify_pages, w);
 		cpus_read_unlock();
 	}
 	if (!rc)
-		pr_info("ryxunx: FKI separate page tables, %s pages=%lu, visits=%lu, RO/NX\n",
-			fixture ? "test" : "Mach-O", pages, switches);
-	list_for_each_entry_safe(p, next, &w.tables, lru) {
-		list_del(&p->lru);
-		__free_page(p);
+		rc = fki_power_bind(&power_ops);
+#if RX_HAS_CONSOLE
+	if (!rc) {
+		rc = misc_register(&console_dev);
+		if (rc)
+			fki_power_unbind(&power_ops);
 	}
-	if (w.region)
-		__free_pages(w.region, M0_REGION_ORDER);
-	if (w.channel.handle)
-		fki_contig_free(&w.channel);
-	vfree(w.platform);
-	if (fixture)
-		vfree(fixture);
-	else
-		fki_image_unlock();
-	return rc;
+#endif
+	if (rc) {
+		release_world(w);
+		return rc;
+	}
+	pr_info("ryxunx: FKI separate page tables, %s pages=%lu, visits=%lu, %s\n",
+		w->image.lease ? "Mach-O" : "test", pages, switches,
+		RX_LINKED ? "measured PE W^X" : "RO/NX");
+	return 0;
 }
-static void __exit rx_machine_exit(void) {}
+
+static void __exit rx_machine_exit(void)
+{
+#if RX_HAS_CONSOLE
+	misc_deregister(&console_dev);
+#endif
+	fki_power_unbind(&power_ops);
+	release_world(&active);
+}
 module_init(rx_machine_init);
 module_exit(rx_machine_exit);
 MODULE_LICENSE("GPL");

@@ -5,26 +5,32 @@
 /* Same guest VAs in every VM run. These are not Linux linear pointers. */
 #define RX_CHANNEL 0xffffff0100000000
 #define RX_PLATFORM 0xffffff8100100000
-#define RX_PLATFORM_TEXT 4096
+#define RX_PLATFORM_TEXT 8192
 #define RX_PLATFORM_CONST 4096
-#define RX_PLATFORM_DATA 4096
+#define RX_PLATFORM_DATA 8192
 #define RX_PLATFORM_SIZE (RX_PLATFORM_TEXT + RX_PLATFORM_CONST + RX_PLATFORM_DATA)
 #define RX_BOOT_SLOT 256
-#define RX_BOOT_VERSION 3
+#define RX_BOOT_VERSION 6
+#define RX_VIDEO_PA 0x1c000000
+#define RX_VIDEO_BYTES (2560 * 1600 * 4)
 #ifndef __ASSEMBLY__
 #include "fki_power.h"
 enum rx_request {
-    RX_REQUEST_BEGIN, RX_REQUEST_POWER, RX_REQUEST_GPT, RX_REQUEST_FINISHED
+    RX_REQUEST_BEGIN, RX_REQUEST_POWER, RX_REQUEST_GPT, RX_REQUEST_FINISHED,
+    RX_REQUEST_PARK, RX_REQUEST_PARKED, RX_REQUEST_WAKE, RX_REQUEST_CHECK_DISK
 };
 struct rx_boot_record {
     unsigned int version, length;
     unsigned long long expected_abi, expected_cpus, expected_tsc, expected_image;
     unsigned long long observed_abi, observed_cpus, observed_tsc, observed_image;
     unsigned int apic, family, amd, addressable_cores, addressable_threads;
+    unsigned int portrait, darwin, parsed_cpus, video_width, video_height;
+    unsigned int draw_console, console_frames;
     unsigned int request;
     unsigned long long ticks, frequency, disk_size;
     struct fki_power power;
     unsigned long long last_usable;
+    unsigned long long session, wake_count;
     unsigned char sector[512];
     unsigned char tree[2048];
 };

@@ -1,0 +1,169 @@
+# Windows에서 ryxunx 시험하기
+
+이 프로젝트는 개발 중입니다. 설치 대상은 QEMU의 전용 가상 디스크입니다.
+노트북의 EFI 파티션이나 실제 디스크를 VM에 연결하지 마세요.
+
+## 시작하기
+
+Windows에서 Python 3.11 이상과 WSLg를 사용할 수 있는 x86_64 WSL2 Debian 13 환경이 필요합니다.
+Debian 기본 계정은 일반 사용자로 설정합니다. QEMU의 CPU 가속에는 WSL에서
+`/dev/kvm`을 사용할 수 있어야 합니다. Debian의 기본 및 trixie-backports 패키지 목록을 사용합니다.
+기본 빌드 도구는 `build-essential git curl cpio patch pkg-config xz-utils kmod`입니다.
+
+프로젝트 루트에서 PowerShell을 엽니다. 이미 준비된 PC는 `probe`부터 시작합니다.
+
+```powershell
+.\Run-VM.cmd setup
+.\Run-VM.cmd probe
+.\Run-VM.cmd linux
+```
+
+`setup`은 사용자 홈의 `~/ryxunx-lab`에 패키지 목록을 저장하고 Debian 패키지를
+내려받아 풉니다. 시스템에 커널이나 드라이버를 설치하지 않습니다. 기존 작업 폴더가
+있으면 덮어쓰지 않습니다. 공개 제공 소스는 `tools/fetch.sh`가 버전을 확인한 뒤 사용합니다.
+
+`Run-VM.cmd`를 더블 클릭해도 기본 Linux 시험이 실행됩니다. 모든 시험은 WSLg에 QEMU
+창을 표시합니다. `probe`는 디스플레이와 KVM 사용 권한을 검사합니다.
+WSL의 관리자 권한은 해당 프로세스의 CPU 한도 설정과 일반 계정으로의 전환에만 사용합니다.
+커널 모듈은 Linux 시험 VM의 임시 루트에서만 불러옵니다.
+
+### CPU 사용 한도
+
+기본값은 CPU 한도를 적용하지 않습니다. 팬 소음을 줄이려면 실행할 때
+`--cpu-percent 65`를 붙이면 됩니다. 이때는 논리 프로세서 한 개의 65%로
+제한됩니다. 24스레드 환경에서는 전체 CPU 용량의 약 2.7%에 해당합니다.
+WSL의 cgroup v2가 20ms마다 13ms의 CPU 시간을 배정합니다.
+이 그룹의 빌드 프로세스와 여러 시험 VM이 한도를 공유합니다. Windows의 팬 제어와
+전원 프로필은 변경하지 않습니다. 호스트의 화면 출력과 디스크 처리 비용까지 측정하는 지표는 아닙니다.
+
+```powershell
+.\Run-VM.cmd probe --cpu-percent 65
+```
+
+`probe`로 기존 VM에도 한도를 적용할 수 있습니다. 10부터 400까지 지정할 수 있으며
+100은 논리 프로세서 한 개에 해당합니다. 새 창을 열 때 원하는 값을 다시 지정하세요.
+`--cpu-percent 0`은 새 프로세스에 한도 적용을 생략합니다. 이미 실행 중인 VM의 한도는 유지됩니다.
+`cpu.max`가 제공되지 않는 환경에서 제한을 요청하면 실행을 중단합니다.
+
+## 시험 선택
+
+| 명령 | 확인 범위 |
+|---|---|
+| `Run-VM.cmd linux` | Linux UEFI 부팅, FKI, 초기 플랫폼, 가로 화면, 입력, 절전, 가상 네트워크 |
+| `Run-VM.cmd portrait` | 세로로 연결한 패널과 회전된 화면·입력 좌표 |
+| `Run-VM.cmd portrait --mirror` | 1600×2560 패널과 두 번째 1920×1080 KMS 출력의 동시 표시 |
+| `Run-VM.cmd check` | 소스·부팅 도구·진단 단위 시험 후 두 방향의 Linux VM |
+| `Run-VM.cmd check --kc-data` | 추가로 로컬 Intel 커널 모음을 읽기 전용·실행 불가 페이지로 배치하고 검증 |
+| `Run-VM.cmd gpu-build` | 로컬 Mesa·virglrenderer 빌드 및 WSL 자체의 GPU 연산 |
+| `Run-VM.cmd gpu` | 화면에 표시되는 별도 Linux VM에서 Radeon 890M의 GPU 내부 연산·래스터화 |
+| `Run-VM.cmd gpu-map` | 같은 GPU의 호스트 가시 메모리 할당·공유·읽기 시험 |
+| `Run-VM.cmd gpu-air-build` | XNU의 Metal 플러그인과 같은 C 인터페이스를 쓰는 변환 라이브러리와 전용 시험 프로그램 빌드 |
+| `Run-VM.cmd gpu-air` | VM에서 보낸 Metal 중간 코드와 버퍼를 이 PC의 Radeon으로 처리하고 읽기 결과 대조 |
+| `Run-VM.cmd tahoe` | 별도 Intel CPU 프로필의 Tahoe 복구 환경과 개인 설치 디스크 |
+
+`--tcg`는 Linux 시험에서만 사용할 수 있는 CPU 에뮬레이션 옵션입니다.
+개발 PC의 CPU 특성과 성능을 그대로 검증하는 용도로는 적합하지 않습니다.
+Linux 시험의 `RX END OK`만으로 macOS의 부팅이나 UI를 판정할 수 없습니다.
+
+## 직접 빌드한 공개 XNU와 Linux 연결
+
+[Mac과 공개 러너 안내](mac.ko.md)에 따라 복호화한 파일을
+`~/ryxunx-lab/transfer/<실행번호>/kernel.compile-check`에 보관합니다.
+아래 두 값은 빌드한 실행의 GitHub Actions 번호와 `Open XNU test kernel` 공지에서 가져옵니다.
+압축 파일의 해시와 평문 커널 해시는 다릅니다.
+
+```powershell
+$build = Read-Host 'Intel XNU 실행 번호'
+$digest = Read-Host '평문 커널 SHA-256'
+.\Run-VM.cmd check --open-xnu $build $digest --mirror
+.\Run-VM.cmd development --open-xnu $build $digest
+```
+
+첫 명령은 Linux 안에서 공개 XNU의 초기 플랫폼 코드를 실행합니다.
+Linux 모듈을 만들 때 Mach-O 실행 파일의 SHA-256과 함수·구역 범위를 확인합니다.
+VM 안에서는 실제로 배치한 전체 메모리 이미지를 다시 대조합니다.
+코드와 쓰기 가능한 메모리를 구분하며, 초기 장치 트리 페이지는 네 필드의 값까지
+대조한 뒤 읽기 전용으로 바꿉니다. `--kc-data`와 함께 쓸 수 없습니다.
+
+부팅 직후, 가상 전원 버튼으로 `s2idle`에서 깨어난 뒤, S3에서 복귀한 뒤에
+각각 디스플레이와 USB·터치를 확인합니다. QEMU xHCI 재초기화는 로그에 따로 남습니다.
+내부 패널의 세로 배치와 144Hz, 두 번째 가상 출력의 60Hz는 KMS의 모드 값입니다.
+실제 HDMI 연결, 물리 패널의 재생 빈도, S0 대기 전류는 이 시험에서 측정할 수 없습니다.
+
+두 번째 명령은 별도의 디스크 없는 VM에서 OVMF로 같은 개발 커널의 시동 지점을
+검사합니다. 공개 커널 하나만 들어 있는 이 시험 모음에는 Apple의
+`corecrypto`와 APFS 확장이 없습니다. 커널 패닉이나 시간 초과는 성공으로 판정하지 않습니다.
+
+## Radeon 경로
+
+```powershell
+.\Run-VM.cmd gpu-build
+.\Run-VM.cmd gpu-air-build
+.\Run-VM.cmd gpu-air --open-xnu $build $digest
+```
+
+첫 두 명령은 사용자 홈의 전용 폴더에 Mesa, virglrenderer, Rust, metal2vulkan을 준비합니다.
+이전 공개 커널이 없으면 마지막 명령에서 `--open-xnu`와 그 뒤 두 값을 생략할 수 있습니다.
+VM 안의 시험 프로그램이 연산을 요청하고 로컬 프로세스가 실제 GPU를 사용합니다.
+두 프로세스는 전용 가상 직렬 포트와 연결된 소켓 쌍만 사용하며 수신용 TCP 포트를 열지 않습니다.
+시험용 AIR와 실행 중에 생성한 버퍼의 계산 결과를 세 차례 대조합니다.
+Intel macOS의 Metal 프레임워크에서 이 GPU까지 연결되는 시험은 별도입니다.
+
+## Tahoe 설치 자료
+
+사용 권한이 있는 환경에서만 진행하세요. [Apple의 다운로드 안내](https://support.apple.com/ko-kr/102518)와
+[Tahoe 사용권 계약](https://www.apple.com/legal/sla/docs/macOSTahoe.pdf)을 확인하세요.
+설치 화면의 약관은 사용자가 직접 확인합니다. 설치 과정에서
+[네트워크 연결이 필요할 수 있습니다](https://support.apple.com/ko-kr/102655).
+
+```powershell
+.\Run-VM.cmd media
+.\Run-VM.cmd installer
+.\Run-VM.cmd tahoe
+```
+
+`media`는 Apple 소프트웨어 업데이트 카탈로그와 설치 패키지를 내려받습니다. 카탈로그에서
+해당 제품이 사라지면 다른 버전으로 자동 전환하지 않습니다. `media-check`는 같은 파일을
+오프라인에서 재검증합니다. Apple 자료는 저장소 밖의 형제 폴더 `../local-media`에만 둡니다.
+패키지와 중간 이미지, 읽기 전용 설치 매체에 약 90GB 이상의 여유 공간을 권장합니다.
+WSL의 별도 공간에는 실제로 쓴 만큼 커지는 128GiB 가상 디스크도 생성됩니다.
+
+`tahoe`는 Windows의 물리 저장장치를 전달하지 않습니다. WSL의
+`~/ryxunx-lab/out/tahoe-vm/target.raw`와 같은 폴더의 가상 펌웨어 변수 및 ID가 유지됩니다.
+기존 디스크 파일은 재사용합니다. 디스크 파일·펌웨어 변수·ID 중 일부가 없거나
+파일 권한과 크기가 일치하지 않으면 실행을 거부합니다. 사용자 모드 가상 LAN으로 외부 접속을
+허용하며, 호스트에서 VM으로 연결하는 포트는 열지 않습니다.
+
+`installer`는 원본 패키지의 검증을 마친 뒤 HFS+ 볼륨에 설치 앱과 전체 패키지를
+배치합니다. Apple 파일의 서명을 바꾸지 않습니다. 이미 준비돼 있으면
+`installer-check`로 확인합니다. 복구 창이 보이면 다른 PowerShell에서
+`.\Run-VM.cmd attach-installer`를 실행해 USB 저장장치로 연결합니다.
+명령은 가상 머신 이름과 전용 디스크 경로, HFS+ 파일 크기·무결성,
+파일과 가상 장치의 읽기 전용 설정을 확인합니다.
+
+복구 환경의 유틸리티 메뉴에서 터미널을 열고 아래 명령을 실행하면 설치 앱을 열 수 있습니다.
+
+```sh
+cd "/Volumes/RYXUNX_TAHOE/Install macOS Tahoe.app/Contents" &&
+  codesign -vv -R="anchor apple" MacOS/InstallAssistant &&
+  ./MacOS/InstallAssistant
+```
+
+이 검사는 실행 파일의 Apple 서명에 한정됩니다. 복구 환경에서 앱 묶음 전체를 검사하면
+사용자 정의 제외 규칙에 대한 경고가 나타날 수 있습니다. 약관에 대한 동의나
+대상 선택을 자동화하지 않습니다. 오류가 나면 기존 시스템의 보호 기능을 끄지 말고
+진단 자료를 확인하세요.
+
+**설치를 이미 시작한 디스크는 다시 초기화하지 마세요.** 설치 단계가 바뀌면
+다음 부팅에 필요한 커널 모음과 볼륨을 먼저 확인합니다. `tahoe`는 복구 환경을 열기 때문에
+데스크톱을 확인하려고 이 명령을 반복 실행해서는 안 됩니다.
+
+## 잠시 멈추거나 문제를 기록할 때
+
+QEMU 메뉴에서 일시정지한 상태는 VM 프로세스가 살아 있어야 유지됩니다.
+강제 종료하거나 WSL을 종료하면 메모리에 있던 설치 진행 상태를 잃습니다.
+이 구성은 NVMe와 고정 TSC 때문에 실행 중인 메모리 상태의 파일 저장을 지원하지 않습니다.
+
+문제를 겪으면 `Collect.cmd`를 실행합니다. 기본 ZIP은 사용자의 `ryxunx-diagnostics`
+폴더에 저장됩니다. [수집 정보와 점검 방법](diagnostics.ko.md)을 참고하세요.
+가상 디스크, 펌웨어 파일, 설치 화면, 원본 콘솔 로그, 개인 키는 저장소에 올리지 마세요.

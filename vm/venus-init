@@ -1,0 +1,44 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+export PATH=/bin:/sbin LD_LIBRARY_PATH=/lib HOME=/run XDG_RUNTIME_DIR=/run
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+detach_display() {
+    for con in /sys/class/vtconsole/vtcon*; do
+        if grep -iq 'frame buffer' "$con/name"; then echo 0 > "$con/bind"; fi
+    done
+    if grep -q '^virtio_gpu ' /proc/modules; then rmmod virtio_gpu; fi
+}
+trap 'echo "RX FAIL Venus guest"; dmesg | tail -20; sleep 3; detach_display || :; poweroff -f' EXIT
+set -eu
+while read -r driver; do insmod "$driver"; done < /drivers
+timeout 8 sh -c 'until test -c /dev/dri/renderD128; do sleep .1; done'
+echo 'ryxunx  /  Venus Vulkan compute over virtio-gpu' > /dev/tty1
+export VK_DRIVER_FILES=/virtio.json
+export VN_DEBUG=init,result
+export VN_PERF=no_async_mem_alloc,no_async_buffer_create,no_async_queue_submit
+read -r mode < /mode
+if [ "$mode" = raster ]; then
+    export VN_PERF=$VN_PERF,no_query_feedback,no_event_feedback,no_semaphore_feedback,no_timeline_sync
+fi
+for cycle in 1 2 3; do
+    if [ "$mode" = raster ]; then
+        timeout 25 /raster /compute.spv /cover.spv /check.spv "$cycle" > /run/result 2>&1 ||
+            { cat /run/result; exit 1; }
+        grep -F 'matching=4194304 negative_control=4194303' /run/result >/dev/null
+    else
+        timeout 20 /compute /compute.spv > /run/result 2>&1 || { cat /run/result; exit 1; }
+        grep -F 'compute 4194304 elems: OK (0 bad)' /run/result >/dev/null
+    fi
+    cat /run/result
+    cat /run/result > /dev/tty1
+    grep -iE '^device: .*Venus.*Radeon.*890M' /run/result >/dev/null
+done
+echo "RX PASS Venus Radeon 890M $mode x3"
+sleep 5
+detach_display
+trap - EXIT
+poweroff -f

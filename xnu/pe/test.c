@@ -20,6 +20,7 @@ int main(int argc, char **argv)
     EXPECT(rx_platform_start(&r)==7);
     r.frequency=1000000000;
     r.ticks=1;
+    r.session=0x8192;
     r.power.percent=101;
     EXPECT(rx_platform_start(&r)==7);
     r.power.percent=-1;
@@ -35,6 +36,30 @@ int main(int argc, char **argv)
     r.sector[80]^=1;
     EXPECT(!rx_platform_start(&r) && r.request==RX_REQUEST_FINISHED);
     EXPECT(r.last_usable==131038 && rx_platform_start(&r)==8);
+    r.request=RX_REQUEST_WAKE;
+    EXPECT(rx_platform_start(&r)==11);
+    for (int cycle=1;cycle<=3;cycle++) {
+        r.request=RX_REQUEST_PARK;
+        r.session++;
+        EXPECT(rx_platform_start(&r)==9);
+        r.session--;
+        EXPECT(!rx_platform_start(&r) && r.request==RX_REQUEST_PARKED);
+        r.request=RX_REQUEST_PARK;
+        EXPECT(rx_platform_start(&r)==10);
+        r.request=RX_REQUEST_BEGIN;
+        EXPECT(rx_platform_start(&r)==8);
+        r.request=RX_REQUEST_WAKE;
+        EXPECT(rx_platform_start(&r)==11);
+        r.power.resume_count++;
+        r.ticks+=100;
+        EXPECT(!rx_platform_start(&r) && r.request==RX_REQUEST_CHECK_DISK);
+        r.sector[60]^=1;
+        EXPECT(rx_platform_start(&r)==6);
+        r.sector[60]^=1;
+        EXPECT(!rx_platform_start(&r) && r.request==RX_REQUEST_FINISHED);
+        EXPECT(r.wake_count==(unsigned)cycle);
+    }
+    puts("RX PASS platform S3 x3 wrong-session duplicate-park stale-epoch invalid-disk");
     r=seed;
     r.version++;
     EXPECT(rx_platform_start(&r)==1);

@@ -20,30 +20,42 @@ cp "$(command -v busybox)" "$stage/bin/busybox"
 if readelf -l "$stage/bin/busybox" | grep -q INTERP; then echo "Need busybox-static" >&2; exit 1; fi
 cp vm/init "$stage/init"
 chmod 755 "$stage/init"
-cp "$OUT"/modules/{fki,rx_test,rx_pm_test,rx_machine_test}.ko "$stage/"
+cp "$OUT"/modules/{fki,rx_test,rx_pm_test,rx_net_test,rx_machine_test}.ko "$stage/"
 cp "$OUT/xnu-ko/rx_stage.ko" "$stage/"
 if [[ -n ${XNU_IMAGE:-} ]]; then
     "$OUT/inspect-xnu" "$XNU_IMAGE"
     mkdir -p "$stage/lib/firmware/ryxunx"
     cp "$XNU_IMAGE" "$stage/lib/firmware/ryxunx/kernel"
+    if [[ ${RX_LINKED:-0} == 1 ]]; then
+        (cd "$stage/lib/firmware/ryxunx" && echo "$XNU_SHA256  kernel" | sha256sum -c -)
+        touch "$stage/linked"
+        if grep -Fqx '#define RX_HAS_CONSOLE 1' "$OUT/modules/rx_linked.h"; then
+            touch "$stage/console-enabled"
+        fi
+    fi
     echo 'Private VM image includes a local XNU kernel. Do not distribute.'
 fi
 iasl -p "$OUT/battery" vm/battery.asl
 cp "$OUT/ryxunx-vt" "$stage/"
 mkdir -p "$stage/lib64" "$stage/lib"
 cp -L /lib64/ld-linux-x86-64.so.2 "$stage/lib64/"
-cp vm/radios.sh "$stage/"
+cp vm/radios.sh vm/ble.sh "$stage/"
+mkdir -p "$stage/opt/iproute2"
+cp -L "$(command -v ip)" "$stage/opt/iproute2/ip"
 mkdir -p "$stage/lib/firmware"
 for file in regulatory.db regulatory.db.p7s; do
     path="$ROOT/lib/firmware/$file"
     [[ -f $path ]] || path="$path-upstream"
     cp -L "$path" "$stage/lib/firmware/$file"
 done
-for tool in iw hostapd btvirt btmgmt; do
+for tool in iw hostapd wpa_supplicant wpa_cli btvirt btmgmt; do
     cp "$(command -v "$tool")" "$stage/bin/$tool"
 done
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -isystem "$ROOT/usr/include" \
+    vm/gatt.c -L"$ROOT/usr/lib/x86_64-linux-gnu" -lbluetooth -o "$stage/gatt"
 # Resolve only freshly built programs and trusted distribution binaries.
-ldd "$stage/ryxunx-vt" "$stage/bin/"{iw,hostapd,btvirt,btmgmt} | awk '$2 == "=>" && $3 ~ /^\// {print $3}' | sort -u > "$stage/libraries"
+ldd "$stage/ryxunx-vt" "$stage/opt/iproute2/ip" "$stage/gatt" "$stage/bin/"{iw,hostapd,wpa_supplicant,wpa_cli,btvirt,btmgmt} |
+    awk '$2 == "=>" && $3 ~ /^\// {print $3}' | sort -u > "$stage/libraries"
 while read -r path; do cp -L "$path" "$stage/lib/"; done < "$stage/libraries"
 rm "$stage/libraries"
 bash vm/diagnostics.sh "$stage"
@@ -52,10 +64,18 @@ for tool in pattern input touch; do
 done
 printf 01234567 >"$stage/fixture"
 cc -std=gnu11 -O2 -Wall -Wextra -Werror -static vm/service.c -o "$stage/service"
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -static xnu/xsave_test.c -o "$stage/xsave-test"
 cc -std=gnu11 -O2 -Wall -Wextra -Werror -static host/panel_test.c -o "$stage/panel-test" $(pkg-config --cflags --libs --static libdrm)
+extra=()
+if [[ ${RX_M2V:-0} == 1 ]]; then
+    : "${M2V:?Missing local Metal bridge}"
+    cp "$M2V/client" "$stage/bridge-client"
+    cp "$M2V/fixture/words.metallib" "$stage/"
+    extra+=(virtio_pci virtio_console)
+fi
 # Resolve against the guest kernel, never WSL's running kernel.
 for driver in nvme e1000e xhci_pci usbhid hid_generic evdev uinput virtio_gpu bochs mac80211_hwsim \
-              algif_hash algif_skcipher cmac ecb aes_generic hci_vhci ac battery; do
+              algif_hash algif_skcipher cmac ecb ccm aes_generic hci_vhci ac battery button "${extra[@]}"; do
     modprobe -d "$ROOT" -S "$KVER" --ignore-install --show-depends "$driver"
 done | awk '$1 == "insmod" && !seen[$2]++ {print $2}' > "$stage/order"
 : > "$stage/drivers"
