@@ -146,7 +146,7 @@ def linux(host, logs, root=Path("/"), run=command):
     host["modules"] = sorted(d for d in DRIVERS if (s / "module" / d).is_dir())
     host["fki"] = {k:number(read(s/"module/rx_machine_test/parameters"/k),-1)
                    for k in ("switches","pages","visited_cpus","platform_cpus","amd_family",
-                             "last_usable","pack_percent")}
+                             "last_usable","pack_percent","linked_major","sleep_cycles","pm_failures")}
     pci = []
     for dev in paths(s/"bus/pci/devices",limit=512):
         ident = read(dev/"vendor")[2:]+":"+read(dev/"device")[2:]
@@ -377,8 +377,15 @@ def test_logs(folder):
                          ("metal.txt","mac-metal-probe"), ("venus/bridge.log","venus-bridge")):
         if (folder/name).is_file():
             records.append(from_file(folder/name,source))
+    for mode in ("raster", "mapped"):
+        p = latest(folder, f"venus-vm.{mode}.*.log")
+        if p:
+            records.append(from_file(p, f"venus-vm-{mode}"))
     if not (folder/"boot").is_symlink():
         for pattern, source in (("*-ovmf-recovery-*.log","standalone-recovery"),
+                                ("public-host-*-fileset.*.log","development-amd"),
+                                ("public-intel-kvm-*-fileset.*.log","development-intel"),
+                                ("*-ovmf-installed-*.log","standalone-installed"),
                                 ("*-ovmf-update-*.log","standalone-update"),
                                 ("*-bios*.log","standalone-bios"),
                                 ("verify.*/session.log","recovery-test"),

@@ -42,6 +42,21 @@ Windows에서는 현재 PC의 장치 상태와 Debian WSL의 `~/ryxunx-lab/out` 
 - `linux.xhci_reinit`은 USB 컨트롤러 재초기화입니다. `linux.resume_input`과 함께 있으면 재초기화 후 입력 시험이 성공했습니다. `xnu.nvme_error`는 Apple NVMe 드라이버의 오류 기록입니다. 루트 볼륨 마운트 여부와 별도로 확인하세요.
 - 화면의 지원 모드 목록과 실제 활성 모드는 다를 수 있습니다. Windows에서 `wmi_scanout`은 회전 전 해상도이고 `current_display`는 현재 데스크톱입니다. Linux의 `x11_modes`는 X 서버 관찰값입니다. WSL과 가상 GPU에서 보이는 주사율만으로 물리 패널의 실측 주사율을 판단할 수 없습니다.
 
+## 어떤 시험에서 나온 기록인가요
+
+| 진단 이름 | 확인할 수 있는 범위 |
+|---|---|
+| `linux-vm`, `linux-vm-kernel` | Linux가 제공한 장치, FKI, 초기 XNU 플랫폼, 복귀 후 재초기화 |
+| `development-amd`, `development-intel` | 디스크 없는 공개 XNU의 초기 CPU 구성과 스레드 수, 암호 서비스 등록 여부 |
+| `standalone-recovery`, `standalone-installed` | 별도 Intel 프로필의 Apple 커널과 복구 또는 설치 시스템의 시동 기록 |
+| `mac-desktop-probe`, `mac-metal-probe` | 해당 Mac의 데스크톱과 가속 시험 |
+
+`linux.linked_pe`는 직접 빌드한 커널의 초기 플랫폼 함수를 호출한 결과입니다.
+`gpu.air_compute`는 Metal 중간 코드 시험에서 Radeon이 계산한 값을 검증한 결과입니다.
+두 항목 모두 설치한 macOS의 전체 UI와 앱 동작까지 입증하지는 않습니다.
+`linux.usb_ids_same`과 `linux.xhci_reinit`은 동시에 나타날 수 있습니다.
+USB 장치 번호가 유지돼도 컨트롤러가 복귀 중 초기화될 수 있습니다.
+
 ## 비공개 자료
 
 수집기는 장치 모델, 공통 PCI·USB 제품 ID, 드라이버·커널 버전, 배터리와 디스플레이 측정값, 선택한 오류의 분류와 횟수만 남깁니다. 임의의 로그 문장, 계정명, 원본 경로, IP·MAC 주소, SSID, 일련번호, 전체 프로세스 목록, 메모리, 설치 파일과 화면 이미지는 포함하지 않습니다. 장치 조합과 시각도 공유 범위를 고려할 정보입니다.

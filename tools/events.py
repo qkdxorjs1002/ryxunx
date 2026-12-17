@@ -12,17 +12,29 @@ RULES = {
     "linux.fki_arp": r"^RX PASS xnu0 ARP request and reply",
     "linux.fki_power_disk": r"^RX PASS FKI platform clock battery=75% NVMe-GPT",
     "linux.kc_staged": r"^RX PASS Intel Mach-O staged",
+    "linux.image_nx": r"^RX PASS data-only image NX$",
+    "linux.linked_pe": r"^RX PASS linked Darwin=25 PE_init_platform\+bootargs\+console\+SecureDT cpus=\d{1,3} portrait=[01]$",
+    "linux.linked_guard": r"^RX PASS linked PE refuses missing XNU$",
+    "linux.linked_error": r"ryxunx: (?:platform entry failed|development PE guest rip=)",
+    "linux.xsave": r"^RX PASS XSAVE64/XRSTOR64 opmask=(?:832|1088) length=(?:2432|2688) k7\+zmm4\+zmm31$",
     "linux.fki_cpu": r"^RX PASS FKI separate-space pages=",
     "linux.pe": r"^RX PASS XNU SecureDT cpus=",
     "linux.pe_integrity_test": r"^RX PASS rejected-corrupt-platform",
     "linux.diagnostics": r"^RX PASS diagnostics zip=2 mode=0600",
     "linux.link": r"^RX PASS lan=dhcp-e1000e",
+    "linux.lan_arp": r"^RX PASS lan=virtual-gateway-arp$",
+    "linux.wifi_data": r"^RX PASS wifi=virtual-wpa2-ccmp namespaces=2 packets=6 loss=0$",
+    "linux.ble_gatt": r"^RX PASS ble=vhci-gatt battery-service=75% reads=3$",
     "linux.wifi_sim": r"^RX PASS wifi=hwsim-associated",
     "linux.ble_sim": r"^RX PASS ble=virtual-le-advertisement-received",
     "linux.battery_sim": r"^RX PASS acpi-pack=75%-discharging",
     "linux.suspend": r"^RX PASS QMP observed suspended|PM: suspend entry",
     "linux.resume": r"^RX PASS guest-s3-resume|PM: suspend exit",
+    "linux.s2idle": r"^RX PASS guest-s2idle-resume elapsed=\d+$",
+    "linux.usb_ids_same": r"^RX USB (?:s2idle|S3) port-ids=retained$",
+    "linux.usb_ids_changed": r"^RX USB (?:s2idle|S3) port-ids=reenumerated$",
     "linux.resume_input": r"^RX PASS post-resume display\+input",
+    "linux.resume_pe": r"^RX PASS retained PE session, SecureDT, power and NVMe-GPT after S3",
     "linux.end": r"^RX END OK$",
     "linux.shutdown": r"reboot: Power down",
     "linux.external_module": r"loading out-of-tree module|module license .*taints kernel",
@@ -46,6 +58,11 @@ RULES = {
     "xnu.efi": r"^OVMF virtual runtime ",
     "xnu.loader_error": r"ryxunx EFI error|Cannot claim unslid kernel region",
     "xnu.entry": r"^Handing CPU to XNU",
+    "xnu.topology_error": r"^RX TOPOLOGY .* threads=[1-9]\d* slots=0\b",
+    "xnu.topology": r"^RX TOPOLOGY .* threads=[1-9]\d* slots=[1-9]\d*\b",
+    "xnu.crypto_error": r"g_crypto_funcs\s*(?:==\s*NULL|!=\s*NULL)|corecrypto.*failed to register",
+    "xnu.install_download_error": r"\bPKDownloadError\b",
+    "media.hfs_verified": r"^RX PASS HFS\+ installer bytes=\d+ verified_chunks=\d+$",
     "xnu.darwin": r"Darwin Kernel Version \d+\.\d+",
     "xnu.acpi": r"ACPI: [1-9]\d* ACPI AML tables successfully",
     "xnu.apfs": r"apfs_module_start:.*load:",
@@ -71,6 +88,13 @@ RULES = {
     "mac.metal_error": r"RX_MAC metal unavailable|RX_MAC metal .* wrong=[1-9]",
     "venus.clients": r"^255 clients: ok$",
     "venus.blobs": r"^more blobs than 1024 descriptors: ok$",
+    "venus.raster": r"^RX PASS Venus Radeon 890M raster x3$",
+    "gpu.air_compute": r"^RX PASS libxnu_m2v AIR Radeon 890M 3x1048576$",
+    "gpu.air_error": r"^RX FAIL bridge ",
+    "venus.mapped": r"^RX PASS Venus Radeon 890M mapped x3$",
+    "venus.allocate_error": r"^FAIL vkAllocateMemory\(",
+    "venus.map_error": r"^FAIL vkMapMemory\(",
+    "venus.submit_error": r"^FAIL vkQueue(?:Submit|WaitIdle)\(",
     "test.failed": r"^RX FAIL |^RX RECOVERY FAIL ",
     "test.recovery_screen": r"^RX RECOVERY PASS standalone-screen=",
     "test.deadline": r"^QEMU exit 124$|qemu: terminating on signal 15.*timeout",
@@ -80,6 +104,13 @@ PATTERNS = tuple((name, re.compile(pattern, re.I)) for name, pattern in RULES.it
 FAILURES = {k for k in RULES if k.endswith(("_error", "_timeout", "_exit"))} | {
     "kernel.panic", "cpu.unsupported", "test.failed", "linux.xhci_reinit"}
 NUMBERS = {
+    "darwin_pe_cpus": (r"^RX PASS linked Darwin=25 .* cpus=(\d{1,3}) portrait=[01]$", 256),
+    "xsave_bytes": (r"^RX PASS XSAVE64/XRSTOR64 opmask=\d+ length=(2432|2688)\b", 2688),
+    "package_threads": (r"^RX TOPOLOGY .* threads=(\d{1,3})\b", 256),
+    "kernel_threads": (r"^RX STATE .* threads=(\d{1,6})\b", 100000),
+    "crypto_registered": (r"^RX STATE .* crypto_registered=([01])\b", 1),
+    "opmask_offset": (r"^RX STATE .* opmask=(832|1088)\b", 1088),
+    "apic_slots": (r"^RX TOPOLOGY .* slots=(\d{1,5})\b", 32768),
     "secure_dt_cpus": (r"^RX PASS XNU SecureDT cpus=(\d{1,3})", 256),
     "visited_cpus": (r"^RX PASS XNU SecureDT .* tested=(\d{1,3})", 256),
     "pages": (r"^RX PASS FKI separate-space pages=(\d{1,6})", 131072),
@@ -100,7 +131,8 @@ def classify(data):
     first_issue = None
     for line_number, original in enumerate(data.split("\n"), 1):
         line = original[:2048].strip()
-        if not FAST.search(line) and not line.startswith(("255 clients:", "more blobs than")):
+        if (not FAST.search(line) and not line.startswith(("255 clients:", "more blobs than","FAIL vk"))
+                and not re.search(r"PKDownloadError|g_crypto_funcs|corecrypto",line,re.I)):
             continue
         if line.startswith(("RX ", "RX_MAC", "xnu-vt")):
             for key, (pat, maximum) in NUMBERS.items():

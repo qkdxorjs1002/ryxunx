@@ -31,6 +31,18 @@ def check_clear(test, output):
 
 
 class TestReport(unittest.TestCase):
+    def test_venus_raster_and_mapping_stay_separate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder/"venus-vm.raster.A.log").write_text("RX PASS Venus Radeon 890M raster x3\n")
+            (folder/"venus-vm.mapped.B.log").write_text(
+                "FAIL vkAllocateMemory(" + PRIVATE + ") = -2\nRX FAIL Venus guest\n", encoding="utf8")
+            items = {r["source"]: r for r in c.test_logs(folder)}
+            check_clear(self, json.dumps(items, ensure_ascii=False))
+            self.assertEqual(items["venus-vm-raster"]["counts"], {"venus.raster": 1})
+            self.assertEqual(items["venus-vm-mapped"]["first_issue"]["event"], "venus.allocate_error")
+            self.assertNotIn("venus.mapped", items["venus-vm-mapped"]["counts"])
+
     def setUp(self):
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
@@ -149,6 +161,46 @@ class TestReport(unittest.TestCase):
         for name in ("test.recovery_screen","mac.finder_dock","linux.storage_error"):
             self.assertNotIn(name,ev["counts"])
         check_clear(self,str(ev))
+
+    def test_gpu_bridge_is_distinct_from_native_metal(self):
+        ev = classify("RX PASS libxnu_m2v AIR Radeon 890M 3x1048576\nRX FAIL bridge " + PRIVATE)
+        self.assertIn("gpu.air_compute",ev["counts"])
+        self.assertEqual(ev["first_issue"],{"line":2,"event":"gpu.air_error"})
+        self.assertNotIn("mac.metal_correct",ev["counts"])
+        check_clear(self,str(ev))
+
+    def test_linked_pe_is_distinct_from_userspace(self):
+        event = classify("\n".join([
+            "RX PASS linked Darwin=25 PE_init_platform+bootargs+console+SecureDT cpus=24 portrait=1",
+            "RX PASS XSAVE64/XRSTOR64 opmask=832 length=2432 k7+zmm4+zmm31",
+            "RX TOPOLOGY llc_threads=24 llc_slots=32 smt=2 threads=24 slots=32",
+            "PKDownloadError error 8 " + PRIVATE,
+            "ryxunx: development PE guest rip=ffffff8000101050 va=" + PRIVATE]))
+        self.assertEqual(event["first_issue"], {"line":4,"event":"xnu.install_download_error"})
+        self.assertEqual(event["measurements"], {"darwin_pe_cpus":24,"xsave_bytes":2432,
+                                                 "package_threads":24,"apic_slots":32})
+        self.assertIn("linux.linked_pe",event["counts"])
+        self.assertIn("linux.linked_error",event["counts"])
+        self.assertNotIn("xnu.launchd",event["counts"])
+        self.assertNotIn("ffffff8",str(event))
+        check_clear(self,str(event))
+
+    def test_development_kernel_events(self):
+        self.add("boot/public-host-24-fileset.a.log",
+                 "RX STATE ticks=0 tasks=1 cpus=1 crypto_registered=0 threads=19 opmask=832\n"
+                 "RX TOPOLOGY llc_threads=24 llc_slots=32 threads=24 slots=32\n"
+                 "panic(cpu 0 caller 0xffffff8888888888): " + PRIVATE)
+        self.add("boot/public-intel-kvm-4-fileset.b.log",
+                 "RX STATE ticks=0 tasks=1 cpus=1 crypto_registered=0 threads=12 opmask=1088")
+        self.add("guest.log","RX USB s2idle port-ids=retained\nRX PASS guest-s2idle-resume elapsed=7")
+        records = {r["source"]: r for r in c.test_logs(self.base)}
+        self.assertEqual(records["development-amd"]["measurements"]["kernel_threads"],19)
+        self.assertEqual(records["development-intel"]["measurements"]["opmask_offset"],1088)
+        self.assertEqual(records["development-amd"]["measurements"]["crypto_registered"],0)
+        self.assertIn("linux.usb_ids_same",records["linux-vm"]["counts"])
+        self.assertIn("linux.s2idle",records["linux-vm"]["counts"])
+        self.assertNotIn("ffffff88",str(records))
+        check_clear(self,str(records))
 
     def test_oversize_file(self):
         p=self.add("noisy.log","Darwin Kernel Version 25.6.0\n"+PRIVATE*40+
