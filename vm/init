@@ -74,7 +74,14 @@ present() {
     fi
     /ryxunx-vt --tty /dev/tty1 --card /dev/dri/card0 --connector Virtual-1 --fb /run/frame --input /run/input --fps 144 "$@" &
     presenter=$!
-    timeout 75 sh -c 'until /input </run/input >/dev/null 2>&1; do kill -0 "$1" || exit 1; sleep 0.25; done' sh "$presenter" || {
+    # The tablet and keyboard are independent USB interrupt endpoints.
+    # Acknowledge the tablet report before injecting the keyboard report.
+    timeout 65 sh -c 'until /input motion </run/input >/dev/null 2>&1; do kill -0 "$1" || exit 1; sleep 0.1; done' sh "$presenter" || {
+        /input motion < /run/input
+        exit 1
+    }
+    echo 'RX CHECK usb-keyboard'
+    timeout 10 sh -c 'until /input </run/input >/dev/null 2>&1; do kill -0 "$1" || exit 1; sleep 0.1; done' sh "$presenter" || {
         /input < /run/input
         exit 1
     }
@@ -136,6 +143,36 @@ usb_devices() {
     done
 }
 
+check_capacity() {
+    pack=/sys/module/rx_machine_test/parameters
+    mah=$(cat "$pack/pack_mah")
+    full=$(cat "$pack/pack_full_mah")
+    ma=$(cat "$pack/pack_ma")
+    kind=$(cat "$pack/pack_source")
+    ac=$(cat "$pack/ac_online")
+    level=$(cat "$pack/pack_percent")
+    echo "RX CHECK pack ac=$ac level=$level capacity=$mah full=$full current=$ma source=$kind"
+    test "$(cat "$pack/pack_failures")" = 0
+    if test "$1" = 1; then
+        test "$ac $level $mah $full $ma $kind" = "1 76 3172 4174 1046 2"
+    else
+        test "$ac $level $mah $full $ma $kind" = "0 75 3130 4174 -632 2"
+    fi
+    if test -e /darwin-battery; then
+        echo "RX PASS Darwin battery ac=$ac level=$level capacity=$mah full=$full current=$ma source=energy"
+    fi
+}
+live_power() {
+    base=/sys/module/rx_machine_test/parameters
+    before_updates=$(cat "$base/pack_updates")
+    echo "RX CHECK live charger=$1"
+    timeout 16 sh -c 'until test "$(cat "$1/pack_updates")" -gt "$2" &&
+        test "$(cat "$1/ac_online")" = "$3" && test "$(cat "$1/pack_charging")" = "$3" &&
+        test "$(cat "$1/pack_percent")" = "$((75+$3))"; do sleep .1; done' sh "$base" "$before_updates" "$1"
+    check_capacity "$1"
+    echo "RX PASS live charger=$1"
+}
+
 check_storage() {
     dir=/sys/module/rx_machine_test/parameters
     probes=$(cat "$dir/storage_probes")
@@ -185,6 +222,7 @@ resume_check() {
         test "$level $online $charging $uv" = "75 0 0 11400000"
     fi
     echo "RX PASS FKI battery=$level% ac=$online charging=$charging uv=$uv"
+    check_capacity "$online"
     echo "RX PASS retained PE session, SecureDT, power and NVMe-GPT after $mode"
     # Verify traffic, not just the node. Also compare the USB topology
     # before/after sleep so re-enumeration is visible to diagnostics.
@@ -256,6 +294,7 @@ for i in 1 2; do
         echo 'RX PASS data-only image NX'
     fi
     echo "RX CHECK boot battery=$(cat /sys/module/rx_machine_test/parameters/pack_percent)"
+    check_capacity 0
     test "$(cat /sys/module/rx_machine_test/parameters/pack_percent)" = 75
     test "$(cat /sys/module/rx_machine_test/parameters/last_usable)" = 131038
     echo "RX PASS FKI platform clock battery=75% NVMe-GPT"
@@ -275,6 +314,8 @@ for i in 1 2; do
         rmmod rx_pm_test
         show_console 0
         echo "RX PASS acpi-pack=75%-discharging fki-pm-exclusive"
+        live_power 1
+        live_power 0
         cycles=0
         if grep -qw 'rx_idle=1' /proc/cmdline; then
             before_usb=$(usb_devices)

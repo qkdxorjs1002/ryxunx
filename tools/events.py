@@ -42,6 +42,10 @@ RULES = {
     "linux.battery_sim": r"^RX PASS acpi-pack=75%-discharging",
     "linux.battery_ac": r"^RX PASS FKI battery=76% ac=1 charging=1 uv=11850000$",
     "linux.battery_dc": r"^RX PASS FKI battery=75% ac=0 charging=0 uv=11400000$",
+    "linux.live_charger": r"^RX PASS live charger=[01]$",
+    "linux.darwin_battery": (r"^RX PASS Darwin battery (?:ac=0 level=75 capacity=3130 full=4174 current=-632"
+                             r"|ac=1 level=76 capacity=3172 full=4174 current=1046) source=energy$"),
+    "linux.power_refresh_error": r"ryxunx: battery refresh failed \(-?\d{1,6}\)",
     "linux.suspend": r"^RX PASS QMP observed suspended|PM: suspend entry",
     "linux.resume": r"^RX PASS guest-s3-resume|PM: suspend exit",
     "linux.s2idle": r"^RX PASS guest-s2idle-resume elapsed=\d+$",

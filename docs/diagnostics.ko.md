@@ -40,6 +40,7 @@ Windows에서는 현재 PC의 장치 상태와 Debian WSL의 `~/ryxunx-lab/out` 
 - `linux-vm`은 FKI 시험용 Linux, `standalone-recovery`와 `standalone-update`는 각각 독립적인 Apple 복구 환경과 업데이트용 환경입니다. `recovery-scanout`은 복구 화면의 실제 픽셀 검사이고, `mac-desktop-probe`와 `mac-metal-probe`는 해당 Mac에서 따로 실행한 검사입니다.
 - `null`, `missing`, `permission-denied`, `unavailable`, `tool-missing`, `empty`는 판정할 자료가 없다는 뜻입니다. 장치가 정상이라는 뜻은 아닙니다. 커널 저널 보존 설정과 읽기 권한에 따라 직전 부팅 자료가 없을 수 있습니다.
 - `linux.xhci_reinit`은 USB 컨트롤러 재초기화입니다. `linux.resume_input`과 함께 있으면 재초기화 후 입력 시험이 성공했습니다. `xnu.nvme_error`는 Apple NVMe 드라이버의 오류 기록입니다. 루트 볼륨 마운트 여부와 별도로 확인하세요.
+- `linux.live_charger`는 켜진 VM에서 전원 연결이나 분리가 확인된 횟수입니다. `linux.darwin_battery`는 같은 가상 배터리의 잔량과 전류를 Darwin에서 읽어 대조한 횟수입니다. `linux.power_refresh_error`가 있으면 절전 이력과 함께 확인하세요.
 - 화면의 지원 모드 목록과 실제 활성 모드는 다를 수 있습니다. Windows에서 `wmi_scanout`은 회전 전 해상도이고 `current_display`는 현재 데스크톱입니다. Linux의 `x11_modes`는 X 서버 관찰값입니다. WSL과 가상 GPU에서 보이는 주사율만으로 물리 패널의 실측 주사율을 판단할 수 없습니다.
 
 ## 어떤 시험에서 나온 기록인가요

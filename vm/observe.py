@@ -185,6 +185,8 @@ class Monitor:
             events = [{"type": "abs", "data": {"axis": axis, "value": value}}
                       for axis, value in [("x", x), ("y", y)]]
             self.run("input-send-event", events=events)
+
+    def keyboard(self):
         for down in (True, False):
             self.run("input-send-event", events=[{"type":"key", "data":{"down":down,
                      "key":{"type":"qcode","data":"a"}}}])
@@ -215,6 +217,13 @@ class Monitor:
         self.run("system_powerdown")
         print("RX CHECK sent guest ACPI power button", flush=True)
 
+    def live_charger(self, charge):
+        if (self.run("query-name").get("name") != "ryxunx | x86_64 | GPD validation"
+                or self.run("query-status")["status"] != "running" or self.charge == charge):
+            raise RuntimeError("unexpected VM or live charger transition")
+        telemetry(self.folder, charge=charge)
+        self.charge = charge
+
 
 def main():
     folder = Path(sys.argv[1]).resolve()
@@ -225,12 +234,13 @@ def main():
     console = None
     wakes = []
     rendered = 0
+    keyboard_pending = False
     for line in sys.stdin.buffer:
         sys.stdout.buffer.write(line)
         sys.stdout.buffer.flush()
         event = re.fullmatch(rb"RX CHECK XNU console wake=(\d+) cpus=(\d+)", line.strip())
         if b"RX CHECK scanout" in line or event or line.strip() == b"RX CHECK Radeon scanout":
-            if waiting:
+            if waiting or keyboard_pending:
                 raise RuntimeError("Missing display handoff")
             waiting = True
             console = None
@@ -249,6 +259,7 @@ def main():
                 monitor = Monitor(folder)
             try:
                 monitor.exercise(console, raster)
+                keyboard_pending = True
                 if raster:
                     rendered += 1
                 elif console:
@@ -258,12 +269,22 @@ def main():
             except (OSError, RuntimeError) as exc:
                 print("RX FAIL scanout:", exc, flush=True)
                 failed = True
+        if line.strip() == b"RX CHECK usb-keyboard":
+            if not keyboard_pending:
+                raise RuntimeError("unsolicited keyboard request")
+            monitor.keyboard()
+            keyboard_pending = False
         if b"RX CHECK guest-s3" in line:
             monitor.wake()
         if b"RX CHECK guest-s2idle-button" in line:
             monitor.power_button()
+        change = re.fullmatch(rb"RX CHECK live charger=([01])", line.strip())
+        if change:
+            if monitor is None or waiting:
+                raise RuntimeError("missing monitor for live charger")
+            monitor.live_charger(change[1] == b"1")
     expected = 2 + int(os.environ.get("RX_IDLE", "0"))
-    if (failed or waiting or tested != expected or (wakes and len(wakes) != expected)
+    if (failed or waiting or keyboard_pending or tested != expected or (wakes and len(wakes) != expected)
             or rendered != int(os.environ.get("RX_M2V", "0"))):
         raise SystemExit("Visual verification incomplete")
 

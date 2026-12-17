@@ -55,6 +55,15 @@ int main(int argc, char **argv)
     EXPECT(disk_step(&r,disk,1)==52 && r.last_usable==0);
     EXPECT(!disk_step(&r,disk,0) && r.request==RX_REQUEST_FINISHED);
     EXPECT(r.last_usable==131038 && step(&r)==8);
+    r.request=RX_REQUEST_BATTERY;
+    ++r.power.resume_count;
+    EXPECT(step(&r)==83);
+    --r.power.resume_count;
+    r.power.present=1; r.power.charging=1; r.power.online=1;
+    r.power.percent=76; r.power.voltage_uv=11850000;
+    r.power.charge_uah=3040000; r.power.full_uah=4000000;
+    EXPECT(!step(&r) && r.request==RX_REQUEST_FINISHED && r.battery.online==1 &&
+           r.battery.current_mah==3040 && r.battery.full_mah==4000);
     r.request=RX_REQUEST_WAKE;
     EXPECT(step(&r)==11);
     for (int cycle=1;cycle<=3;cycle++) {

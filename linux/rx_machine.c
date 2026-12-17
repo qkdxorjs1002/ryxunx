@@ -21,6 +21,7 @@
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
+#include <linux/workqueue.h>
 #include <crypto/sha2.h>
 #include <asm/desc.h>
 #include <asm/nospec-branch.h>
@@ -35,6 +36,7 @@
 #include "rx_linked.h"
 #include "rx_tree.h"
 #include "rx_io.h"
+#include "rx_battery_convert.h"
 
 #define RX_FIXTURE 0xffffff8000100000UL
 #define RX_RO (_PAGE_PRESENT | _PAGE_ACCESSED)
@@ -80,13 +82,31 @@ static int ac_online = -1, pack_charging = -1, pack_uv = -1;
 module_param(ac_online, int, 0444);
 module_param(pack_charging, int, 0444);
 module_param(pack_uv, int, 0444);
+static int pack_mah = -1, pack_full_mah = -1, pack_ma, pack_source;
+module_param(pack_mah, int, 0444);
+module_param(pack_full_mah, int, 0444);
+module_param(pack_ma, int, 0444);
+module_param(pack_source, int, 0444);
+static unsigned int pack_updates, pack_failures;
+module_param(pack_updates, uint, 0444);
+module_param(pack_failures, uint, 0444);
 
-static void record_pack(const struct fki_power *p)
+static int record_pack(const struct rx_boot_record *r)
 {
+	const struct fki_power *p = &r->power;
+	struct rx_battery expected = rx_convert_battery(p);
+
+	if (!rx_battery_valid(&r->battery) || memcmp(&expected, &r->battery, sizeof(expected)))
+		return -EPROTO;
+	pack_mah = r->battery.current_mah;
+	pack_full_mah = r->battery.full_mah;
+	pack_ma = r->battery.amperage_ma;
+	pack_source = r->battery.capacity_source;
 	pack_percent = p->percent;
 	ac_online = p->online;
 	pack_charging = p->charging;
 	pack_uv = p->voltage_uv;
+	return 0;
 }
 static bool portrait;
 module_param(portrait, bool, 0444);
@@ -573,7 +593,8 @@ static long verify_platform(void *arg)
 	    (r->draw_console && r->console_frames != 1))
 		return -EIO;
 	last_usable = r->last_usable;
-	record_pack(&r->power);
+	if (record_pack(r))
+		return -EPROTO;
 	platform_cpus = r->observed_cpus;
 	amd_family = r->amd ? r->family : 0;
 	visited_cpus++;
@@ -623,6 +644,53 @@ static long verify_pages(void *arg)
 
 static struct rx_world active;
 static DEFINE_MUTEX(video_lock);
+/* ACPI drivers do not all emit change events on the same schedule. Poll
+ * the Linux system pack from a freezable worker. Only changed snapshots
+ * require a guest visit. PM transitions and VT snapshots share this lock. */
+static long refresh_battery(void *arg)
+{
+	struct rx_world *w = arg;
+	struct rx_boot_record *r = w->channel.va + RX_BOOT_SLOT;
+	struct fki_power sample;
+
+	if (r->request != RX_REQUEST_FINISHED)
+		return 0;
+	if (fki_power_read(&sample))
+		return -EIO;
+	if (!memcmp(&sample, &r->power, sizeof(sample)))
+		return 0;
+	r->power = sample;
+	r->ticks = fki_counter();
+	r->frequency = fki_counter_frequency();
+	descriptor_tables(w->ctl);
+	w->ctl->for_cr3 = virt_to_phys(w->root);
+	w->ctl->mode = 1;
+	r->request = RX_REQUEST_BATTERY;
+	if (visit(w->ctl) || r->request != RX_REQUEST_FINISHED || record_pack(r))
+		return -EPROTO;
+	WRITE_ONCE(pack_updates, pack_updates + 1);
+	return 0;
+}
+
+static void battery_poll(struct work_struct *work);
+static DECLARE_DELAYED_WORK(pack_work, battery_poll);
+
+static void battery_poll(struct work_struct *work)
+{
+	int rc = 0;
+
+	if (mutex_trylock(&video_lock)) {
+		cpus_read_lock();
+		rc = work_on_cpu(cpumask_first(cpu_online_mask), refresh_battery, &active);
+		cpus_read_unlock();
+		mutex_unlock(&video_lock);
+	}
+	if (rc) {
+		WRITE_ONCE(pack_failures, pack_failures + 1);
+		pr_err_ratelimited("ryxunx: battery refresh failed (%d)\n", rc);
+	}
+	queue_delayed_work(system_freezable_wq, &pack_work, 3 * HZ);
+}
 #if RX_HAS_IO
 #include "rx_devices.h"
 #endif
@@ -725,8 +793,7 @@ static long advance_power(void *arg)
 	    r->wake_count != sleep_cycles + 1 || last_usable != r->last_usable ||
 	    (RX_HAS_CONSOLE && r->console_frames != r->wake_count + 1))
 		return -EIO;
-	record_pack(&r->power);
-	return 0;
+	return record_pack(r);
 }
 
 static int pm_visit(bool resume)
@@ -853,6 +920,7 @@ static int __init rx_machine_init(void)
 		release_world(w);
 		return rc;
 	}
+	queue_delayed_work(system_freezable_wq, &pack_work, 3 * HZ);
 	pr_info("ryxunx: FKI separate page tables, %s pages=%lu, visits=%lu, %s\n",
 		w->image.lease ? "Mach-O" : "test", pages, switches,
 		RX_LINKED ? "measured PE W^X" : "RO/NX");
@@ -861,6 +929,7 @@ static int __init rx_machine_init(void)
 
 static void __exit rx_machine_exit(void)
 {
+	cancel_delayed_work_sync(&pack_work);
 #if RX_HAS_IO
 	misc_deregister(&device_sample_dev);
 #endif

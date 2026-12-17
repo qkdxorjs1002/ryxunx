@@ -180,6 +180,18 @@ class TestReport(unittest.TestCase):
         self.assertEqual(result["counts"], {"mac.raster_error":1,"mac.raster":1})
         self.assertEqual(result["first_issue"]["event"], "mac.raster_error")
 
+    def test_verified_live_charger_and_darwin_sample(self):
+        ac = "RX PASS Darwin battery ac=1 level=76 capacity=3172 full=4174 current=1046 source=energy"
+        dc = "RX PASS Darwin battery ac=0 level=75 capacity=3130 full=4174 current=-632 source=energy"
+        evidence = classify("\n".join((
+            "RX PASS live charger=1", ac, "RX PASS live charger=0", dc,
+            "RX CHECK live charger=1", "RX PASS live charger=1 " + PRIVATE,
+            "RX PASS live charger=2", ac.replace("1046", "-1046"), dc+" "+PRIVATE,
+            "ryxunx: battery refresh failed (-71) " + PRIVATE)))
+        self.assertEqual(evidence["counts"], {"linux.live_charger":2, "linux.darwin_battery":2,
+                                              "linux.power_refresh_error":1})
+        self.assertNotIn(PRIVATE, str(evidence))
+
     def test_darwin_cpu_and_clock_checks(self):
         result = classify(
             "RX PASS Darwin machine cpus=24 slots=32 mask=832 ns=999999999 "

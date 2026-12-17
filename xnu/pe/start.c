@@ -5,6 +5,7 @@
 #include "abi.h"
 #include "device_tree.h"
 #include "fki_boot.h"
+#include "rx_battery_convert.h"
 #include "io.h"
 #include "../ryxunx_amd.h"
 #include <cpuid.h>
@@ -101,6 +102,21 @@ static int power_valid(const struct rx_boot_record *r) {
         r->power.charging >= -1 && r->power.charging <= 1;
 }
 
+static int publish_battery(struct rx_boot_record *r) {
+    struct rx_battery p=rx_convert_battery(&r->power);
+    if (!rx_battery_valid(&p)) return 80;
+#if RX_HAS_BATTERY
+    typedef int (*update_t)(const struct rx_battery *);
+    typedef int (*read_t)(struct rx_battery *,unsigned int);
+    if (RX_FN(rx_fki_battery_publish,update_t)(&p)) return 81;
+    if (RX_FN(ryxunx_power_read,read_t)(&r->battery,sizeof(p)) ||
+        memcmp(&r->battery,&p,sizeof(p))) return 82;
+#else
+    r->battery=p;
+#endif
+    return 0;
+}
+
 static int restore_state(struct rx_boot_record *r) {
     unsigned long long tsc;
 #if RX_LINKED
@@ -161,6 +177,8 @@ static int probe_disk(struct rx_boot_record *r) {
     saved.epoch = r->power.resume_count;
     saved.ticks = r->ticks;
     saved.phase = RX_REQUEST_FINISHED;
+    int battery_status = publish_battery(r);
+    if (battery_status) return battery_status;
 #if RX_HAS_CONSOLE
     if (r->draw_console && display_platform(r)) return 26;
 #endif
@@ -175,6 +193,17 @@ int rx_platform_start(struct rx_boot_record *r, struct rx_io *io) {
         r->length>sizeof(r->tree)) return 1;
     if (r->request == RX_REQUEST_PARK || r->request == RX_REQUEST_WAKE)
         return restore_state(r);
+    if (r->request == RX_REQUEST_BATTERY) {
+        if (saved.phase != RX_REQUEST_FINISHED || !saved.session ||
+            r->session != saved.session || r->wake_count != saved.wakes ||
+            r->power.resume_count != saved.epoch || r->ticks < saved.ticks ||
+            r->frequency != saved.frequency || !power_valid(r)) return 83;
+        int rc = publish_battery(r);
+        if (rc) return rc;
+        saved.ticks = r->ticks;
+        r->request = RX_REQUEST_FINISHED;
+        return 0;
+    }
 #if RX_HAS_IO
     if (r->request == RX_REQUEST_DEVICES) {
         if (saved.phase != RX_REQUEST_FINISHED || r->session != saved.session ||

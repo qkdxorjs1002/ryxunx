@@ -100,6 +100,11 @@ grep -Fqx 'RX PASS rejected-corrupt-platform' "$log"
 [[ $(grep -c '^RX PASS FKI disk GPT=primary+backup ' "$log") == $((3+RX_IDLE)) ]]
 [[ $(grep -c '^RX PASS diagnostics zip=2 mode=0600' "$log") == 2 ]]
 grep -Fqx 'RX PASS guest-s3-resume' "$log"
+grep -Fqx 'RX PASS live charger=1' "$log"
+grep -Fqx 'RX PASS live charger=0' "$log"
+if grep -Fqx '#define RX_HAS_BATTERY 1' "$OUT/modules/rx_linked.h"; then
+    [[ $(grep -c '^RX PASS Darwin battery ' "$log") == $((5+RX_IDLE)) ]]
+fi
 grep -Fqx 'RX PASS FKI battery=75% ac=0 charging=0 uv=11400000' "$log"
 if [[ $RX_IDLE == 1 ]]; then
     grep -Fqx 'RX PASS FKI battery=76% ac=1 charging=1 uv=11850000' "$log"
