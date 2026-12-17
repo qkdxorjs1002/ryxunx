@@ -109,8 +109,8 @@ Apple의 Intel 공개 XNU 안내에 따라 링크할 수 없는 AppleIntelTGLGra
 
 ## Intel IOKit 드라이버 검사
 
-26.x SDK로 `bash mac/drivers.sh`를 실행합니다. XnuDisk, XnuInput, XnuEthernet, XnuChan과
-Linux 전원 상태를 IOPMPowerSource에 전달하는 RyxunxPower를
+26.x SDK로 `bash mac/drivers.sh`를 실행합니다. XnuDisk, XnuInput, XnuEthernet, XnuChan,
+Linux 전원을 IOPMPowerSource에 전달하는 RyxunxPower, Venus 정보를 읽는 RyxunxDrm을
 각각 x86_64 오브젝트로 컴파일합니다. SDK에서 빠진 HID 헤더는
 [IOHIDFamily](https://github.com/apple-oss-distributions/IOHIDFamily/tree/e31e90a24c27ad6cbe981650d12a1a4124065b03)에서,
 이더넷은 [IONetworkingFamily](https://github.com/apple-oss-distributions/IONetworkingFamily/tree/bb910e2b458939f6b1f53c0fa6907f258b431ea4)와
@@ -120,6 +120,18 @@ XnuChan의 대기 큐와 이벤트에 필요한 내부 선언도 같은 XNU 태�
 스크립트는 각 오브젝트의 시작·종료 함수와 필요한 `linux64_*` 및 `ryxunx_power_read` 호출을 대조합니다.
 이 결과만으로 커널 모음에 연결되거나 장치가 인식됐다고 판단할 수 없습니다.
 Mac에 드라이버를 설치하거나 적재하지 않습니다.
+
+RyxunxDrm은 원본 XnuDrm의 메시지 형식으로 기능을 협상하는 Intel용 IOService입니다.
+요청한 기능과 응답을 검증한 뒤 레지스트리에 게시합니다. macOS에 가속기나
+그래픽 사용자 클라이언트를 등록하는 단계는 남아 있습니다.
+
+## 자체 Metal 셰이더
+
+Xcode의 [Metal Toolchain](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components)과
+macOS 26 SDK가 있으면 `bash mac/build-metal.sh`로 [세 셰이더](../mac/ryxunx.metal)를
+컴파일할 수 있습니다. 이 스크립트는 도구를 설치하지 않습니다.
+새로 만든 `panel.metallib` 파일 하나의 SHA-256을 출력합니다. 이 결과는
+KDK·SDK와 분리하고 로컬에만 보관합니다. [Windows의 Radeon 절차](windows.ko.md)를 참조하세요.
 
 ## 이 PC의 VM으로 커널 전달
 

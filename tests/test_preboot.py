@@ -253,12 +253,14 @@ class TestGPT(unittest.TestCase):
         del pre[flags]
         self.assertFalse(installer.pending(volumes))
         self.assertEqual(installer.select_system(volumes)[2],key)
+        with self.assertRaisesRegex(ValueError,"migration"):
+            installer.select_system(volumes,normal_only=True)
         for change in ({"Kernel Flags":"-bsdmgroot extra=1"},{"Kernel Flags":""},[]):
             pre[extra]=change
             with self.assertRaises(ValueError):
                 installer.select_system(volumes)
         del pre[extra]
-        self.assertEqual(installer.select_system(volumes)[2],key)
+        self.assertEqual(installer.select_system(volumes,normal_only=True)[2],key)
         for invalid in (volumes+[system],volumes+[data],[system,boot],[system,data]):
             with self.assertRaises(ValueError):
                 installer.select_system(invalid)

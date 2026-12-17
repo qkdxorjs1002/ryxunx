@@ -289,6 +289,18 @@ class TestReport(unittest.TestCase):
         self.assertEqual(result["first_issue"]["event"],"xnu.dsmos_smc_error")
         self.assertNotIn(PRIVATE,str(result))
 
+    def test_venus_fki_is_not_a_macos_gpu_test(self):
+        native="RX PASS Darwin Venus submission calls=9 bytes=300 raster=4194304 control=4194303"
+        shader="RX PASS Darwin Venus MSL calls=10 bytes=324 words=4096000 bgra=4096000 control=4095999"
+        bad=shader.replace("control=4095999","control=4096000")
+        result=classify("\n".join((native,shader,bad,shader+PRIVATE,shader.replace("calls=10","calls=0"),
+                                   "RX PASS translated Metal shader digests","RX END Darwin Venus OK")))
+        self.assertEqual(result["counts"],{"venus.fki_submit":1,"venus.fki_msl":1,
+                                            "gpu.translated":1,"venus.fki_done":1})
+        self.assertNotIn(PRIVATE,str(result))
+        boot=classify("RX HALT disposable handoff without Darwin banner")
+        self.assertEqual(boot["first_issue"]["event"],"efi.handoff_timeout")
+
     def test_normal_boot_and_registration_do_not_prove_gui(self):
         e = classify("\n".join((
             "RX original installed selection 0000000000000001",

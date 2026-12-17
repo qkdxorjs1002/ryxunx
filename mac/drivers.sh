@@ -80,6 +80,9 @@ build() (
     if [[ $name == RyxunxPower ]]; then
         src=mac/drivers/RyxunxPower.cpp
         flags+=(-Ilinux)
+    elif [[ $name == RyxunxDrm ]]; then
+        src=mac/drivers/RyxunxDrm.cpp
+        flags+=(-Ilinux -Ixnu -Iupstream/gpu/xnu-drm)
     fi
     xcrun --sdk macosx clang++ "${flags[@]}" -c "$src" -o "$obj"
     xcrun lipo "$obj" -verify_arch x86_64
@@ -94,12 +97,13 @@ build() (
 )
 # Report all independent compiler diagnostics in a single runner invocation.
 rc=0
-for driver in XnuDisk XnuInput XnuEthernet RyxunxPower XnuChan; do
+for driver in XnuDisk XnuInput XnuEthernet RyxunxPower XnuChan RyxunxDrm; do
     case $driver in
         XnuDisk) calls=(_linux64_disk_size _linux64_disk_rw _linux64_disk_sync) ;;
         XnuInput) calls=(_linux64_input_read) ;;
         XnuEthernet) calls=(_linux64_net_send _linux64_net_recv) ;;
         RyxunxPower) calls=(_ryxunx_power_read) ;;
+        RyxunxDrm) calls=(_linux64_hostcall) ;;
         XnuChan) calls=(_linux64_chan_open _linux64_chan_close _linux64_chan_read _linux64_chan_write _linux64_chan_state) ;;
     esac
     set +e

@@ -84,7 +84,7 @@ def select(volumes):
     return pre[0], path, target[0], key, build
 
 
-def select_system(volumes):
+def select_system(volumes, *, normal_only=False):
     """Only the committed Preboot view is authoritative for a sealed root."""
     pre = [v for v in volumes if v.name == "Preboot"]
     data = [v for v in volumes if v.name == "ryxunx - Data"]
@@ -104,6 +104,7 @@ def select_system(volumes):
     check(info(pre[0], conf) == {"Kernel Flags": ""}, "unexpected system startup flags")
     extra = base + "/com.apple.Boot.plist"
     if pre[0].get_file_entry_by_path(extra) is not None:
+        check(not normal_only, "finish template migration before taking a read-only boot sample")
         # The last install pass boots the signed Base System and removes
         # this temporary override. Subsequent boots use the normal plist.
         check(info(pre[0], extra) == {
@@ -164,7 +165,7 @@ def original_loaders(media, directory, pre, path, target, build):
             c.close()
 
 
-def verify(image, media, firmware, *, lease=None, installed=False):
+def verify(image, media, firmware, *, lease=None, installed=False, normal_only=False):
     import pyfsapfs
     check(image.name == "target.raw" and image.parent.name == "tahoe-vm",
           "use the private tahoe-vm target")
@@ -178,7 +179,7 @@ def verify(image, media, firmware, *, lease=None, installed=False):
             if installed is None:
                 installed = not pending(volumes)
             if installed:
-                pre, prefix, key, build = select_system(volumes)
+                pre, prefix, key, build = select_system(volumes, normal_only=normal_only)
                 compare(pre, prefix + "/boot/System/Library/KernelCollections" + KC,
                         media/"BootKernelExtensions.kc")
                 original_loaders(media, firmware, pre, prefix + "/System/Library/CoreServices",
@@ -212,13 +213,16 @@ if __name__ == "__main__":
     cli.add_argument("--lease-fd", type=int)
     cli.add_argument("--firmware", type=Path, required=True, help="verify Apple's local APFS and boot loaders")
     cli.add_argument("--installed", action="store_true", help="select the installed Preboot group only")
+    cli.add_argument("--normal-only", action="store_true", help="refuse any post-install mode")
     opts = cli.parse_args()
+    if opts.normal_only and not opts.installed:
+        cli.error("--normal-only requires --installed")
     if os.geteuid() == 0:
         sys.exit("Use the ordinary lab account")
     try:
         os.umask(0o077)
         key, _ = verify(opts.image, opts.media, opts.firmware,
-                        lease=opts.lease_fd, installed=opts.installed)
+                        lease=opts.lease_fd, installed=opts.installed, normal_only=opts.normal_only)
         sys.stdout.write(key)
     except (OSError, ValueError, plistlib.InvalidFileException) as e:
         sys.exit(f"Cannot select Intel installer ({e})")

@@ -1,0 +1,89 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+# This program is only entered from vm/init in the private Venus VM.
+set -eu
+export PATH=/bin:/sbin LD_LIBRARY_PATH=/lib HOME=/run XDG_RUNTIME_DIR=/run
+server=
+stop_server() {
+    if test -n "$server"; then
+        kill "$server" 2>/dev/null || :
+        wait "$server" 2>/dev/null || :
+        server=
+    fi
+}
+finish() {
+    stop_server
+    for con in /sys/class/vtconsole/vtcon*; do
+        if grep -iq 'frame buffer' "$con/name"; then echo 0 > "$con/bind"; fi
+    done
+    if grep -q '^virtio_gpu ' /proc/modules; then rmmod virtio_gpu; fi
+    poweroff -f
+}
+trap 'echo "RX FAIL Darwin DRM exit=$?"; dmesg | tail -24; finish' EXIT
+test "$(cat /sys/class/dmi/id/product_name)" = ryxunx-fki-test
+test -c /dev/dri/renderD128
+echo 'ryxunx   /   Darwin x86_64 and Venus   /   Radeon 890M' > /dev/tty1
+insmod /fki.ko
+insmod /rx_stage.ko
+insmod /rx_machine_test.ko
+test "$(cat /sys/module/rx_machine_test/parameters/linked_major)" = 25
+test "$(cat /sys/module/rx_machine_test/parameters/visited_cpus)" = "$(nproc)"
+rmmod rx_stage
+/compare absent
+params=/sys/module/rx_machine_test/parameters
+test "$(cat "$params/drm_calls")" = 0
+test "$(cat "$params/drm_bytes")" = 0
+export VK_DRIVER_FILES=/virtio.json
+export VN_DEBUG=init,result
+export VN_PERF=no_async_mem_alloc,no_async_buffer_create,no_async_queue_submit,no_query_feedback,no_event_feedback,no_semaphore_feedback,no_timeline_sync
+if test -d /translated; then
+    (cd /translated && sha256sum -cs SHADERS)
+    echo "RX PASS translated Metal shader digests"
+fi
+render_cycle() {
+    workload=$1
+    shift
+    echo "RX CHECK FKI Venus $workload cycle=$i"
+    before_calls=$(cat "$params/drm_calls")
+    before_bytes=$(cat "$params/drm_bytes")
+    timeout 45 /raster "$@" >/run/raster-log 2>&1 ||
+        { cat /run/raster-log; exit 1; }
+    cat /run/raster-log
+    cat /run/raster-log >/dev/tty1
+    grep -iE '^device: .*Venus.*Radeon.*890M' /run/raster-log >/dev/null
+    calls=$(($(cat "$params/drm_calls")-before_calls))
+    bytes=$(($(cat "$params/drm_bytes")-before_bytes))
+    test "$calls" -gt 0 && test "$bytes" -gt 0 || exit 1
+    grep -Eq "^RX DRM submitted calls=$calls bytes=$bytes fences=[1-9][0-9]*$" /run/raster-log
+    if test "$workload" = metal; then
+        grep -q '^msl-words .*matching=4096000 negative_control=4095999$' /run/raster-log
+        grep -q '^msl-bgra .*matching=4096000 negative_control=4095999$' /run/raster-log
+        echo "RX PASS Darwin Venus MSL calls=$calls bytes=$bytes words=4096000 bgra=4096000 control=4095999"
+    else
+        grep -q '^raster .*matching=4194304 negative_control=4194303$' /run/raster-log
+        echo "RX PASS Darwin Venus submission calls=$calls bytes=$bytes raster=4194304 control=4194303"
+    fi
+}
+for i in 1 2 3; do
+    /xnudrmd -v /dev/dri/renderD128 2>/run/drm-log &
+    server=$!
+    timeout 5 sh -c 'until grep -q "xnudrmd: serving /dev/dri/renderD128" /run/drm-log; do sleep .1; done' ||
+        { cat /run/drm-log; exit 1; }
+    /compare >/run/report || { cat /run/report /run/drm-log; exit 1; }
+    cat /run/report
+    cat /run/report >/dev/tty1
+    grep -q '^open: client [1-9]' /run/drm-log
+    grep -q '^close: client [1-9]' /run/drm-log
+    stop_server
+    render_cycle raster /compute.spv /cover.spv /check.spv "$i"
+    if test -d /translated; then
+        render_cycle metal /translated/words.spv /translated/metal.vert.spv \
+            /translated/verify.spv "$i" /translated/metal.frag.spv
+    fi
+done
+/compare absent
+rmmod rx_machine_test
+rmmod fki
+echo 'RX END Darwin Venus OK'
+trap - EXIT
+finish

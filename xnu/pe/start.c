@@ -206,7 +206,8 @@ int rx_platform_start(struct rx_boot_record *r, struct rx_io *io) {
     }
 #if RX_HAS_IO
     if (r->request == RX_REQUEST_DEVICES || r->request == RX_REQUEST_FRAME ||
-        (RX_HAS_CHANNEL && r->request == RX_REQUEST_CHANNEL)) {
+        (RX_HAS_CHANNEL && r->request == RX_REQUEST_CHANNEL) ||
+        (RX_HAS_HOSTCALL && (r->request == RX_REQUEST_DRM || r->request == RX_REQUEST_SUBMIT))) {
         if (saved.phase != RX_REQUEST_FINISHED || r->session != saved.session ||
             r->wake_count != saved.wakes) return 65;
         int rc = rx_io_step(r,io);

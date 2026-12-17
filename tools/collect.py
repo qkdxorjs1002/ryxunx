@@ -373,6 +373,7 @@ def test_logs(folder):
     # Darwin log is never evidence of an integrated Linux-hosted session.
     records = []
     for name, source in (("guest.log","linux-vm"), ("guest-kernel.log","linux-vm-kernel"),
+                         ("venus-fki.log","venus-fki"), ("venus-fki-kernel.log","venus-fki-kernel"),
                          ("desktop.txt","mac-desktop-probe"),
                          ("metal.txt","mac-metal-probe"), ("venus/bridge.log","venus-bridge")):
         if (folder/name).is_file():
@@ -388,6 +389,8 @@ def test_logs(folder):
                                 ("*-ovmf-msu-*.log","standalone-install-direct"),
                                 ("*-ovmf-apple-*.log","standalone-install-efi"),
                                 ("*-ovmf-installed-*.log","standalone-installed"),
+                                ("host-ovmf-sample-*.log","installed-sample-amd"),
+                                ("intel-kvm-ovmf-sample-*.log","installed-sample-intel"),
                                 ("*-ovmf-update-*.log","standalone-update"),
                                 ("*-bios*.log","standalone-bios"),
                                 ("verify.*/session.log","recovery-test"),
@@ -468,6 +471,11 @@ def summary(doc):
             lines.append("  IOKit이 ACPI 플랫폼 드라이버를 찾지 못했습니다.")
             lines.append("  사용한 커널의 종류와 가상 펌웨어의 CPU 표, 플랫폼 드라이버의 연결 여부를 확인하세요.")
         counts = ev["counts"]
+        if counts.get("efi.handoff") and not counts.get("xnu.darwin"):
+            lines.append("  EFI 인계 후 Darwin 배너가 없습니다. 가상 CPU와 초기 커널 실행부터 확인하세요.")
+        if counts.get("venus.fki_done") and counts.get("venus.fki_msl")==3:
+            lines.append("  가상 Venus에서 Metal 셰이더의 계산·색상 대조를 세 번 마쳤습니다.")
+            lines.append("  macOS 앱과 WindowServer 전체 경로는 별도 검사 대상입니다.")
         if counts.get("xnu.image4_error") or counts.get("xnu.amfi_error"):
             lines.append("  신뢰 캐시 초기화에 필요한 AppleImage4 또는 AMFI 인터페이스가 없습니다.")
             lines.append("  같은 빌드로 만든 Intel 커널 모음에 두 드라이버가 있는지 확인하세요.")

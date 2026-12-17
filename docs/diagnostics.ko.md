@@ -88,6 +88,13 @@ Windows에서는 현재 PC의 장치 상태와 Debian WSL의 `~/ryxunx-lab/out` 
 `linux.darwin_ble_recovery`는 길이 오류와 조기 종료 처리 결과입니다.
 `linux.darwin_ble_error`가 있으면 ATT 요청의 커널 전달 경로부터 확인합니다.
 
+`installed-sample-amd`와 `installed-sample-intel`은 쓰기 임시층을 사용한 실제 설치본의
+부팅 기록입니다. `efi.handoff`만 있고 `xnu.darwin`이 없다면 EFI 이후의 커널 시작을
+확인하지 못했습니다. `venus-fki`의 `venus.fki_context`는 GPU 기능 탐색, `venus.fki_submit`은
+기본 제출 시험, `venus.fki_msl`은 변환한 자체 Metal 셰이더 결과입니다. 각 세 번의
+검사와 `venus.fki_done`을 확인하세요. `gpu.private_metallib`는 별도 원격 렌더링
+시험에 사용한 라이브러리의 해시 대조입니다. 파일 내용이나 해시 값은 ZIP에 넣지 않습니다.
+
 `xnu.q35_madt`는 펌웨어에서 CPU 목록을 읽었다는 뜻입니다. 모든 CPU가
 실행 중이라는 기록은 별도 항목인 `xnu.q35_online`입니다.
 `xnu.image4_error`와 `xnu.amfi_error`는 신뢰 캐시 초기화에 필요한 인터페이스가

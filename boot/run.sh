@@ -12,6 +12,9 @@ storage=()
 input=()
 desktop=${INSTALL_VM:-0}
 export INSTALL_VM=$desktop
+volatile=${RX_VOLATILE:-0}
+[[ $volatile == 0 || ( $volatile == 1 && $desktop == 1 && ${SYSTEM:-} == installed ) ]] ||
+    { echo 'Disposable boots require an existing installation' >&2; exit 2; }
 if [[ $desktop == 1 ]]; then
     [[ ${SYSTEM:-} =~ ^(recovery|installed|apple)$ && ${FIRMWARE:-ovmf} == ovmf && ${BLANK_TARGET:-0} == 0 ]] ||
         { echo "Installer requires the private OVMF environment" >&2; exit 2; }
@@ -30,7 +33,11 @@ if [[ $desktop == 1 ]]; then
     vmid=$(python3 boot/private_vm.py "$private" "$ROOT/usr/share/OVMF/OVMF_VARS_4M.fd")
     exec 9<"$private/vmid"
     flock -n 9 || { echo 'Another session owns this disk' >&2; exit 1; }
-    echo 'Private 128 GiB VM target, outbound user network, no host disk or port forwarding.'
+    if [[ $volatile == 1 ]]; then
+        echo 'Disposable VM boot, private disk overlay, temporary firmware variables, offline network.'
+    else
+        echo 'Private 128 GiB VM target, outbound user network, no host disk or port forwarding.'
+    fi
     if [[ $SYSTEM == recovery ]]; then
         echo 'Review the Apple agreement before proceeding in the guest.'
     fi
@@ -67,7 +74,9 @@ if [[ $SYSTEM != update ]]; then
     if [[ ${VM_CPU_TABLE:-1} == 1 ]]; then
         input+=(-acpitable "file=$OUT/boot/cpu.aml")
     fi
-    if [[ $desktop == 1 ]]; then
+    if [[ $volatile == 1 ]]; then
+        input+=(-netdev user,id=lan,restrict=on,ipv6=off -device virtio-net-pci,netdev=lan,romfile=)
+    elif [[ $desktop == 1 ]]; then
         input+=(-netdev user,id=lan,ipv6=off -device virtio-net-pci,netdev=lan,romfile=)
     elif [[ ${VIRTUAL_LAN:-0} == 1 ]]; then
         input+=(-netdev user,id=lan,restrict=on -device virtio-net-pci,netdev=lan,romfile=)
@@ -82,7 +91,14 @@ fi
 temp=$(mktemp -d "$OUT/boot/vm.XXXXXX")
 trap 'rm -rf -- "$temp"' EXIT
 if [[ $desktop == 1 ]]; then
-    storage+=(-drive "if=none,format=raw,id=target,file=$private/target.raw,cache=writeback"
+    disk_mode=cache=writeback
+    if [[ $volatile == 1 ]]; then
+        export TMPDIR=$temp
+        disk_mode=snapshot=on
+        cp "$private/vars.fd" "$private/vmid" "$temp/"
+        before=$(stat -c '%d %i %s %y %z' "$private"/{target.raw,vars.fd,vmid})
+    fi
+    storage+=(-drive "if=none,format=raw,id=target,file=$private/target.raw,$disk_mode"
               -device nvme,drive=target,serial=ryxunx-target,bootindex=3)
     echo "Private installer QMP in $temp"
 elif [[ $SYSTEM == recovery && ${BLANK_TARGET:-0} == 1 ]]; then
@@ -119,6 +135,7 @@ case ${FIRMWARE:=ovmf} in
             selector=msu
             opts=()
             if [[ $SYSTEM == installed ]]; then selector=system; opts+=(--installed); fi
+            if [[ $volatile == 1 ]]; then opts+=(--normal-only); fi
             python3 boot/installer.py "$private/target.raw" "$MEDIA" --lease-fd 9 \
                 --firmware "$temp" "${opts[@]}" >"$temp/$selector"
             mcopy -i "$esp" "$OUT/boot/DISPATCH.EFI" ::/EFI/BOOT/BOOTX64.EFI
@@ -134,9 +151,9 @@ case ${FIRMWARE:=ovmf} in
         fi
         # Keep the VM identity and variables only for a persistent install.
         state=$temp
-        if [[ $desktop == 1 ]]; then
+        if [[ $desktop == 1 && $volatile == 0 ]]; then
             state=$private
-        else
+        elif [[ $desktop != 1 ]]; then
             vmid=$(python3 -c 'import sys, uuid; u=uuid.uuid4(); open(sys.argv[1], "wb").write(u.bytes_le); print(u)' "$temp/vmid")
             cp "$ROOT/usr/share/OVMF/OVMF_VARS_4M.fd" "$state/vars.fd"
         fi
@@ -155,7 +172,19 @@ case ${FIRMWARE:=ovmf} in
         ;;
     *) echo "FIRMWARE must be ovmf or bios" >&2; exit 2 ;;
 esac
-log=$(mktemp "$OUT/boot/$CPU_PROFILE-$FIRMWARE-$SYSTEM-${STORAGE:-ram}-$PANEL.XXXXXX.log")
+label=$SYSTEM
+smp=$VCPUS
+if [[ $volatile == 1 ]]; then
+    label=sample
+    if [[ $CPU_PROFILE == host && $VCPUS == 24 ]]; then
+        smp=sockets=1,cores=12,threads=2
+        if grep -qw topoext /proc/cpuinfo; then cpu+=,topoext=on; fi
+        if grep -qw constant_tsc /proc/cpuinfo && grep -qw nonstop_tsc /proc/cpuinfo; then
+            cpu+=,+invtsc
+        fi
+    fi
+fi
+log=$(mktemp "$OUT/boot/$CPU_PROFILE-$FIRMWARE-$label-${STORAGE:-ram}-$PANEL.XXXXXX.log")
 echo "Private serial log $log"
 # Only VM-owned media. Recovery tests use restricted SLIRP. Interactive
 # installation needs DHCP and outbound access to Apple's installer servers.
@@ -163,16 +192,25 @@ memory=6144
 if [[ $desktop == 1 ]]; then
     memory=8192
     SECONDS_LIMIT=0
+    if [[ $volatile == 1 ]]; then SECONDS_LIMIT=240; fi
     unset RX_POINTER RX_FRAME_DIR
 fi
 rc=0
 timeout -k 5 "${SECONDS_LIMIT:-30}" qemu-system-x86_64 -nodefaults -no-user-config \
-    -machine "q35,accel=$accel" -m "$memory" -smp "$VCPUS" -cpu "$cpu" -no-reboot \
-    -name "ryxunx | Intel Tahoe $SYSTEM | $CPU_PROFILE | $FIRMWARE" -display gtk,zoom-to-fit=on \
+    -machine "q35,accel=$accel" -m "$memory" -smp "$smp" -cpu "$cpu" -no-reboot \
+    -name "ryxunx | Intel Tahoe $label | $CPU_PROFILE | $FIRMWARE" -display gtk,zoom-to-fit=on \
     -L "$ROOT/usr/share/qemu" "${firmware[@]}" "${storage[@]}" "${input[@]}" \
     -serial stdio -monitor none -qmp "unix:$temp/monitor,server=on,wait=off" \
     2>&1 | python3 boot/observe.py "$temp" "$kc" | tee "$log" || rc=$?
 echo "QEMU exit $rc"
+if [[ $volatile == 1 ]]; then
+    [[ $before == "$(stat -c '%d %i %s %y %z' "$private"/{target.raw,vars.fd,vmid})" ]] ||
+        { echo 'Persistent VM metadata changed' >&2; exit 1; }
+    echo 'RX PASS disposable sample preserved disk and firmware metadata' |tee -a "$log"
+    if [[ $rc == 124 ]] && grep -aFq 'HANDOFF TO XNU' "$log" && ! grep -aFq 'Darwin Kernel Version' "$log"; then
+        echo 'RX HALT disposable handoff without Darwin banner' |tee -a "$log"
+    fi
+fi
 if grep -aqE 'macOS Update Ass.*Child process exited [1-9]|Child process exited 11|OS_REASON_CODESIGNING .*Launch Constraint Violation|RX original stopped|Operation: Install Mobile Software Update failed' "$log"; then
     echo "Installer or EFI failed. Keep the original disk and inspect the private log." >&2
     exit 1

@@ -56,7 +56,7 @@ struct rx_world {
 	struct fki_image_view image;
 	void *platform;
 	void *private_data, *video;
-	void *ram;
+	void *ram, *rpc;
 	u64 ram_cookie;
 	void *dt_page;
 	u64 *dt_pte;
@@ -279,6 +279,17 @@ static int build_space(struct rx_world *w)
 	rc = ram_map(w);
 	if (rc)
 		return rc;
+#endif
+#if RX_HAS_HOSTCALL
+	BUILD_BUG_ON(RX_RPC_BYTES % PAGE_SIZE);
+	w->rpc = vzalloc(RX_RPC_BYTES);
+	if (!w->rpc)
+		return -ENOMEM;
+	for (i = 0; i < RX_RPC_BYTES; i += PAGE_SIZE) {
+		rc = map(w, RX_RPC_BASE + i, PFN_PHYS(vmalloc_to_pfn(w->rpc + i)), RX_WRITE);
+		if (rc)
+			return rc;
+	}
 #endif
 	for (i = 0; i < RX_VIDEO_BYTES; i += PAGE_SIZE) {
 		unsigned long pfn = vmalloc_to_pfn(w->video + i);
@@ -774,6 +785,9 @@ static void battery_poll(struct work_struct *work)
 #if RX_HAS_CHANNEL
 #include "rx_channel_host.h"
 #endif
+#if RX_HAS_HOSTCALL
+#include "rx_venus_host.h"
+#endif
 #endif
 #if RX_HAS_CONSOLE
 /* The upstream viewer consumes an immutable XRGB image followed by
@@ -936,10 +950,37 @@ static void release_world(struct rx_world *w)
 	vfree(w->dt_page);
 	vfree(w->video);
 	vfree(w->ram);
+	vfree(w->rpc);
 	if (w->image.lease)
 		fki_image_put(&w->image);
 	else
 		vfree(w->image.base);
+}
+
+/* Registration order is the reverse of teardown, including a failed init. */
+static struct miscdevice *const pe_devices[] = {
+#if RX_HAS_CONSOLE
+	&console_dev,
+#endif
+#if RX_HAS_IO
+	&device_sample_dev,
+#endif
+#if RX_HAS_CHANNEL
+	&att_dev,
+#endif
+#if RX_HAS_HOSTCALL
+	&venus_dev,
+	&submit_dev,
+#endif
+	NULL
+};
+static unsigned int registered_devices;
+
+static void unbind_services(void)
+{
+	while (registered_devices)
+		misc_deregister(pe_devices[--registered_devices]);
+	fki_power_unbind(&power_ops);
 }
 
 static int __init rx_machine_init(void)
@@ -1003,32 +1044,14 @@ static int __init rx_machine_init(void)
 	}
 	if (!rc)
 		rc = fki_power_bind(&power_ops);
-#if RX_HAS_CONSOLE
-	if (!rc) {
-		rc = misc_register(&console_dev);
-		if (rc)
-			fki_power_unbind(&power_ops);
-	}
-#endif
-#if RX_HAS_IO
-	if (!rc) {
-		rc = misc_register(&device_sample_dev);
+	while (!rc && pe_devices[registered_devices]) {
+		rc = misc_register(pe_devices[registered_devices]);
 		if (rc) {
-			misc_deregister(&console_dev);
-			fki_power_unbind(&power_ops);
+			unbind_services();
+			break;
 		}
+		++registered_devices;
 	}
-#if RX_HAS_CHANNEL
-	if (!rc) {
-		rc = misc_register(&att_dev);
-		if (rc) {
-			misc_deregister(&device_sample_dev);
-			misc_deregister(&console_dev);
-			fki_power_unbind(&power_ops);
-		}
-	}
-#endif
-#endif
 	if (rc) {
 		release_world(w);
 		return rc;
@@ -1043,16 +1066,7 @@ static int __init rx_machine_init(void)
 static void __exit rx_machine_exit(void)
 {
 	cancel_delayed_work_sync(&pack_work);
-#if RX_HAS_CHANNEL
-	misc_deregister(&att_dev);
-#endif
-#if RX_HAS_IO
-	misc_deregister(&device_sample_dev);
-#endif
-#if RX_HAS_CONSOLE
-	misc_deregister(&console_dev);
-#endif
-	fki_power_unbind(&power_ops);
+	unbind_services();
 	release_world(&active);
 }
 module_init(rx_machine_init);

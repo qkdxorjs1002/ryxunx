@@ -22,6 +22,15 @@ int rx_io_native_test(unsigned int op, void *request)
 {
     if (fault == 1) return -1;
     switch (op) {
+    case LINUX64_CALL_HOSTCALL: {
+        struct linux64_hostcall_req *q=request;
+        assert(q->len && q->max && q->len <= RX_HOSTCALL_LIMIT && q->max <= RX_HOSTCALL_LIMIT);
+        q->result=fault==2 ? (long)q->max+1 : fault==3 ? -4096 : fault==4 ? -19 : 1;
+        if (fault==5) ++q->max;
+        if (fault==6) q->req=q->reply;
+        if (!fault) *(unsigned char *)q->reply=*(const unsigned char *)q->req;
+        return 0;
+    }
     case LINUX64_CALL_CHAN: {
         struct linux64_chan_req *q = request;
         assert(q->chan == 1 && q->len <= RX_IO_LIMIT);
@@ -125,7 +134,20 @@ int main(void)
     assert(!linux64_chan_open(1,event,&notifications));
     linux64_chan_close(1);
     puts("RX PASS Darwin XnuChan channel isolation, events, partial I/O, hangup and reopen");
+    static unsigned char message[RX_HOSTCALL_LIMIT];
+    message[0]=0xcd;
+    assert(linux64_hostcall(message,sizeof(message),buffer,sizeof(buffer))==1 && buffer[0]==0xcd);
+    assert(linux64_hostcall(NULL,2,buffer,2)==-22 && linux64_hostcall(buffer,1,NULL,2)==-22);
+    assert(linux64_hostcall(buffer,0,bytes,1)==-22 && linux64_hostcall(buffer,1,bytes,0)==-22);
+    assert(linux64_hostcall((const void *)(uintptr_t)-3,4,bytes,1)==-22);
+    assert(linux64_hostcall(message,sizeof(message)+1,bytes,1)==-90);
+    assert(linux64_hostcall(bytes,1,message,sizeof(message)+1)==-90);
+    for (fault=1;fault<=6;fault++)
+        assert(linux64_hostcall(bytes,1,buffer,2)==(fault==4 ? -19 : -5));
+    fault=0;
     assert(!rx_fki_io_activate(LINUX64_ABI_VERSION,0));
+    assert(linux64_hostcall(message,sizeof(message),buffer,2)==-6);
+    puts("RX PASS Darwin hostcall bounds, malformed replies and disconnected service");
     assert(!linux64_disk_size() && !linux64_net_recv(buffer,60));
     puts("RX PASS native LINUX64 ABI storage, HID and Ethernet bounds and host errors");
     return 0;

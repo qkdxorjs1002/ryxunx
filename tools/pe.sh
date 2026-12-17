@@ -30,10 +30,18 @@ PY
 flags=(-std=gnu11 -O2 -m64 -mno-red-zone -mgeneral-regs-only -fpie -ffreestanding
        -fno-stack-protector -fno-builtin -fno-asynchronous-unwind-tables
        -ffunction-sections -fdata-sections -fcf-protection=branch -Wall -Werror
-       -I"$pe" -Ixnu/pe -Ilinux -I"$XNU_SRC/pexpert" -Iupstream/xnu-patches/include)
+       -I"$pe" -Ixnu/pe -Ilinux -I"$XNU_SRC/pexpert" -Iupstream/xnu-patches/include
+       -Iupstream/gpu/xnu-drm)
 cc "${flags[@]}" -c "$pe/device_tree.c" -o "$pe/device_tree.o"
 cc "${flags[@]}" -c xnu/pe/start.c -o "$pe/start.o"
 cc "${flags[@]}" -fstack-usage -c xnu/pe/io.c -o "$pe/io.o"
+# Never link an empty C function. GCC can fold a specialized indirect
+# callback into an unreachable block with a symbol but no instructions.
+# Check the objects before the linker discards these empty sections.
+nm -S --defined-only "$pe/"{start,io,device_tree}.o |
+    awk 'NF >= 2 && $(NF-1) ~ /^[tT]$/ && (NF != 4 || $2 ~ /^0+$/) {
+        print "Empty platform function: " $NF > "/dev/stderr"; bad=1
+    } END { exit (bad != 0) }'
 cc -m64 -c xnu/pe/cooperate.S -o "$pe/cooperate.o"
 ld -m elf_x86_64 --gc-sections --no-undefined -T xnu/pe/layout.ld \
    "$pe/start.o" "$pe/device_tree.o" "$pe/io.o" "$pe/cooperate.o" -o "$pe/platform.elf"

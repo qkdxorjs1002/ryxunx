@@ -9,8 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define SIDE 2048u
-#define N (SIDE * SIDE)
+#include "target.h"
+static uint32_t width=2048, height=2048;
+#define N (width * height)
 #define CHUNK 16384u
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "FAIL %s\n", #c); exit(1); } } while (0)
 #define VK(c) do { VkResult r = (c); if (r != VK_SUCCESS) { \
@@ -68,8 +69,8 @@ static VkPipeline graphics(VkPipelineLayout layout, VkRenderPass pass,
     VkPipelineInputAssemblyStateCreateInfo assembly = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
         .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST };
-    VkViewport viewport = { .width = SIDE, .height = SIDE, .maxDepth = 1 };
-    VkRect2D rect = { .extent = { SIDE, SIDE } };
+    VkViewport viewport = { .width = width, .height = height, .maxDepth = 1 };
+    VkRect2D rect = { .extent = { width, height } };
     VkPipelineViewportStateCreateInfo view = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
         .viewportCount = 1, .pViewports = &viewport, .scissorCount = 1, .pScissors = &rect };
@@ -96,10 +97,15 @@ static VkPipeline graphics(VkPipelineLayout layout, VkRenderPass pass,
 
 int main(int argc, char **argv)
 {
-    REQUIRE(argc == 5);
+    REQUIRE(argc == 5 || argc == 6);
+    int msl=argc==6;
+    if (msl) { width=RX_WIDTH; height=RX_HEIGHT; }
+    REQUIRE(!(N%CHUNK));
+    uint32_t blocks=msl ? 4 : 1, queries_count=msl ? 4 : 2;
     setvbuf(stdout, NULL, _IONBF, 0);
     VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-        .pApplicationName = "ryxunx compute and raster", .apiVersion = VK_API_VERSION_1_1 };
+        .pApplicationName = "ryxunx compute and raster",
+        .apiVersion = msl ? VK_API_VERSION_1_2 : VK_API_VERSION_1_1 };
     VkInstanceCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
         .pApplicationInfo = &app };
     VkInstance instance;
@@ -143,18 +149,18 @@ int main(int argc, char **argv)
     vkGetDeviceQueue(dev, family, 0, &queue);
 
     VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size = N*4, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT };
+        .size = N*4*blocks, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT };
     VkBuffer buffer;
     VkMemoryRequirements req;
     VK(vkCreateBuffer(dev, &bc, NULL, &buffer));
     vkGetBufferMemoryRequirements(dev, buffer, &req);
     VkDeviceMemory data = local_memory(req);
     VK(vkBindBufferMemory(dev, buffer, data, 0));
-    VkFormat fmt = VK_FORMAT_R8G8B8A8_UNORM;
+    VkFormat fmt = msl ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
     VkImageCreateInfo ic = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-        .imageType = VK_IMAGE_TYPE_2D, .format = fmt, .extent = {SIDE, SIDE, 1},
+        .imageType = VK_IMAGE_TYPE_2D, .format = fmt, .extent = {width, height, 1},
         .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
-        .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT };
+        .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (msl ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0) };
     VkImage image;
     VK(vkCreateImage(dev, &ic, NULL, &image));
     vkGetImageMemoryRequirements(dev, image, &req);
@@ -180,22 +186,28 @@ int main(int argc, char **argv)
     VK(vkCreateRenderPass(dev, &rc, NULL, &pass));
     VkFramebufferCreateInfo fc = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
         .renderPass = pass, .attachmentCount = 1, .pAttachments = &view,
-        .width = SIDE, .height = SIDE, .layers = 1 };
+        .width = width, .height = height, .layers = 1 };
     VkFramebuffer fb;
     VK(vkCreateFramebuffer(dev, &fc, NULL, &fb));
 
-    VkDescriptorSetLayoutBinding binding = { .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-        .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT };
+    VkDescriptorSetLayoutBinding bindings[4];
+    for (unsigned i=0; i<blocks; ++i)
+        bindings[i]=(VkDescriptorSetLayoutBinding){.binding=i,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .descriptorCount=1,.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT};
     VkDescriptorSetLayoutCreateInfo sc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = 1, .pBindings = &binding };
+        .bindingCount = blocks, .pBindings = bindings };
     VkDescriptorSetLayout sl;
     VK(vkCreateDescriptorSetLayout(dev, &sc, NULL, &sl));
     VkPushConstantRange range = { VK_SHADER_STAGE_FRAGMENT_BIT, 0, 8 };
+    if (msl) {
+        range.stageFlags |= VK_SHADER_STAGE_COMPUTE_BIT;
+        range.size=44;
+    }
     VkPipelineLayoutCreateInfo lc = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
         .setLayoutCount = 1, .pSetLayouts = &sl, .pushConstantRangeCount = 1, .pPushConstantRanges = &range };
     VkPipelineLayout layout;
     VK(vkCreatePipelineLayout(dev, &lc, NULL, &layout));
-    VkDescriptorPoolSize size = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1 };
+    VkDescriptorPoolSize size = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, blocks };
     VkDescriptorPoolCreateInfo pool_info = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
         .maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &size };
     VkDescriptorPool pool;
@@ -204,21 +216,35 @@ int main(int argc, char **argv)
         .descriptorPool = pool, .descriptorSetCount = 1, .pSetLayouts = &sl };
     VkDescriptorSet set;
     VK(vkAllocateDescriptorSets(dev, &alloc, &set));
-    VkDescriptorBufferInfo block = { buffer, 0, N*4 };
-    VkWriteDescriptorSet write = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-        .dstSet = set, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-        .pBufferInfo = &block };
-    vkUpdateDescriptorSets(dev, 1, &write, 0, NULL);
+    for (unsigned i=0; i<blocks; ++i) {
+        VkDescriptorBufferInfo block = { buffer, i*N*4, N*4 };
+        VkWriteDescriptorSet write = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = set, .dstBinding=i, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .pBufferInfo = &block };
+        vkUpdateDescriptorSets(dev, 1, &write, 0, NULL);
+    }
 
     VkComputePipelineCreateInfo cc = { .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
         .stage = shader(argv[1], VK_SHADER_STAGE_COMPUTE_BIT), .layout = layout };
+    /* The translation step checks local-size specialization IDs and the
+     * 44-byte single-region, zero buffer-offset push constant layout. */
+    const uint32_t values[]={64,1,1,0};
+    VkSpecializationMapEntry ids[]={{0,0,4},{1,4,4},{2,8,4},{3,12,4}};
+    VkSpecializationInfo specialize={4,ids,sizeof(values),values};
+    if (msl) cc.stage.pSpecializationInfo=&specialize;
     VkPipeline compute;
     VK(vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &cc, NULL, &compute));
     VkPipelineShaderStageCreateInfo stages[] = {
         shader(argv[2], VK_SHADER_STAGE_VERTEX_BIT), shader(argv[3], VK_SHADER_STAGE_FRAGMENT_BIT) };
     VkPipeline draw = graphics(layout, pass, stages);
+    VkPipeline metal_draw=VK_NULL_HANDLE;
+    VkPipelineShaderStageCreateInfo metal_stages[2]={stages[0],{0}};
+    if (msl) {
+        metal_stages[1]=shader(argv[5],VK_SHADER_STAGE_FRAGMENT_BIT);
+        metal_draw=graphics(layout,pass,metal_stages);
+    }
     VkQueryPoolCreateInfo qpi = { .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
-        .queryType = VK_QUERY_TYPE_OCCLUSION, .queryCount = 2 };
+        .queryType = VK_QUERY_TYPE_OCCLUSION, .queryCount = queries_count };
     VkQueryPool queries;
     VK(vkCreateQueryPool(dev, &qpi, NULL, &queries));
     VkCommandPoolCreateInfo cpi = { .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
@@ -232,13 +258,17 @@ int main(int argc, char **argv)
     VkCommandBufferBeginInfo begin = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
     VK(vkBeginCommandBuffer(cmd, &begin));
-    vkCmdResetQueryPool(cmd, queries, 0, 2);
+    vkCmdResetQueryPool(cmd, queries, 0, queries_count);
     uint32_t seed = 0x9e3779b9u * (uint32_t)strtoul(argv[4], NULL, 10);
     uint32_t upload[CHUNK];
     for (uint32_t base = 0; base < N; base += CHUNK) {
         for (uint32_t j = 0; j < CHUNK; ++j)
             upload[j] = (base + j) ^ seed;
         vkCmdUpdateBuffer(cmd, buffer, base*4, sizeof(upload), upload);
+        if (msl) {
+            for (uint32_t j=0; j<CHUNK; ++j) upload[j]=0xaadc0001u-(base+j);
+            vkCmdUpdateBuffer(cmd,buffer,(N+base)*4,sizeof(upload),upload);
+        }
     }
     VkMemoryBarrier barrier = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
         .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -247,19 +277,56 @@ int main(int argc, char **argv)
                          0, 1, &barrier, 0, NULL, 0, NULL);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, compute);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, NULL);
-    vkCmdDispatch(cmd, 1024, 64, 1);
+    if (msl) {
+        const uint32_t offsets[11]={0};
+        vkCmdPushConstants(cmd,layout,range.stageFlags,0,sizeof(offsets),offsets);
+        vkCmdDispatch(cmd,N/64,1,1);
+    } else {
+        vkCmdDispatch(cmd,1024,64,1);
+    }
     barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
     barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                          0, 1, &barrier, 0, NULL, 0, NULL);
     VkRenderPassBeginInfo rb = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-        .renderPass = pass, .framebuffer = fb, .renderArea = { .extent = {SIDE, SIDE} } };
+        .renderPass = pass, .framebuffer = fb, .renderArea = { .extent = {width, height} } };
+    if (msl) {
+        /* Render the two translated stages before running the independent
+         * verifier. Copy every BGRA byte into the fourth storage buffer.
+         * The test holds all buffers on the device, never host-mapped. */
+        vkCmdBeginRenderPass(cmd,&rb,VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,metal_draw);
+        vkCmdDraw(cmd,3,1,0,0);
+        vkCmdEndRenderPass(cmd);
+        VkImageMemoryBarrier from_color={
+            .sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            .dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT,
+            .oldLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.image=image,
+            .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}
+        };
+        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,0,NULL,1,&from_color);
+        VkBufferImageCopy copy={.bufferOffset=N*4*3,.imageExtent={width,height,1},
+            .imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1}};
+        vkCmdCopyImageToBuffer(cmd,image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,buffer,1,&copy);
+        barrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+        /* The second pass discards the old color attachment, but must wait
+         * for the copy to finish reading it before overwriting any pixel. */
+        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            0,1,&barrier,0,NULL,0,NULL);
+    }
     vkCmdBeginRenderPass(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, draw);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, NULL);
-    for (uint32_t i = 0; i < 2; ++i) {
-        uint32_t args[] = { seed, i ? seed % N : UINT32_MAX };
-        vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(args), args);
+    for (uint32_t i = 0; i < queries_count; ++i) {
+        uint32_t args[] = { seed, i&1 ? seed % N : UINT32_MAX, i/2 };
+        vkCmdPushConstants(cmd, layout,range.stageFlags, 0, msl ? sizeof(args) : 8, args);
         vkCmdBeginQuery(cmd, queries, i, VK_QUERY_CONTROL_PRECISE_BIT);
         vkCmdDraw(cmd, 3, 1, 0, 0);
         vkCmdEndQuery(cmd, queries, i);
@@ -270,11 +337,17 @@ int main(int argc, char **argv)
         .commandBufferCount = 1, .pCommandBuffers = &cmd };
     VK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
     VK(vkQueueWaitIdle(queue));
-    uint64_t results[2] = {0};
-    VK(vkGetQueryPoolResults(dev, queries, 0, 2, sizeof(results), results,
+    uint64_t results[4] = {0};
+    VK(vkGetQueryPoolResults(dev, queries, 0, queries_count, sizeof(results), results,
                              sizeof(*results), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT));
-    printf("raster seed=%08x matching=%llu negative_control=%llu\n", seed,
+    printf("%s seed=%08x matching=%llu negative_control=%llu\n", msl ? "msl-words" : "raster",seed,
            (unsigned long long)results[0], (unsigned long long)results[1]);
+    if (msl) {
+        printf("msl-bgra seed=%08x matching=%llu negative_control=%llu\n",seed,
+               (unsigned long long)results[2],(unsigned long long)results[3]);
+        vkDestroyPipeline(dev,metal_draw,NULL);
+        vkDestroyShaderModule(dev,metal_stages[1].module,NULL);
+    }
     vkDestroyCommandPool(dev, commands, NULL);
     vkDestroyQueryPool(dev, queries, NULL);
     vkDestroyPipeline(dev, draw, NULL);
@@ -295,5 +368,6 @@ int main(int argc, char **argv)
     vkDestroyDevice(dev, NULL);
     vkDestroyInstance(instance, NULL);
     REQUIRE(results[0] == N && results[1] == N-1);
+    REQUIRE(!msl || (results[2] == N && results[3] == N-1));
     return 0;
 }

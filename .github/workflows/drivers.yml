@@ -7,6 +7,8 @@ on:
       - 'mac/drivers.sh'
       - 'mac/drivers/**'
       - 'linux/rx_battery.h'
+      - 'linux/rx_venus.h'
+      - 'xnu/ryxunx_venus.h'
       - 'sources.env'
       - '.github/workflows/drivers.yml'
 permissions:

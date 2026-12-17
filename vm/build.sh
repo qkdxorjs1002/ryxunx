@@ -86,10 +86,21 @@ cc -std=gnu11 -O2 -Wall -Wextra -Werror -static xnu/xsave_test.c -o "$stage/xsav
 cc -std=gnu11 -O2 -Wall -Wextra -Werror -static xnu/development/madt_test.c -o "$stage/madt-test"
 cc -std=gnu11 -O2 -Wall -Wextra -Werror -static host/panel_test.c -o "$stage/panel-test" $(pkg-config --cflags --libs --static libdrm)
 extra=()
+if [[ ${RX_VENUS:-0} == 1 ]]; then
+    grep -Fqx '#define RX_HAS_HOSTCALL 1' "$OUT/modules/rx_linked.h" ||
+        { echo "This test needs an Intel build containing linux64_hostcall" >&2; exit 2; }
+    [[ ${RX_LINKED:-0} == 1 && -f $stage/linked && -s ${GUEST_VENUS:-} ]] || exit 2
+    bash vm/gpu/build-drm.sh "$stage"
+    extra+=(virtio_pci)
+fi
 if [[ ${RX_M2V:-0} == 1 ]]; then
     : "${M2V:?Missing local Metal bridge}"
     cp "$M2V/client" "$stage/bridge-client"
-    cp "$M2V/fixture/panel.metallib" "$stage/"
+    cp "${RX_METALLIB:-$M2V/fixture/panel.metallib}" "$stage/panel.metallib"
+    if [[ -n ${RX_METALLIB:-} ]]; then
+        printf '%s  /panel.metallib\n' "$RX_MSL_SHA" >"$stage/panel.sha256"
+        (cd "$stage"; echo "$RX_MSL_SHA  panel.metallib" |sha256sum -c --status)
+    fi
     extra+=(virtio_pci virtio_console)
 fi
 if [[ ${RX_DRIVERS:-0} == 1 ]]; then
@@ -119,5 +130,5 @@ while read -r path; do
     echo "$dest" >> "$stage/drivers"
 done < "$stage/order"
 rm "$stage/order"
-(cd "$stage" && find . -print0 | LC_ALL=C sort -z | cpio --quiet --null -o --owner=0:0 --format=newc | gzip -1) >"$OUT/initramfs.gz.tmp"
+(cd "$stage" && find . -path ./run/metal -prune -o -print0 | LC_ALL=C sort -z | cpio --quiet --null -o --owner=0:0 --format=newc | gzip -1) >"$OUT/initramfs.gz.tmp"
 mv "$OUT/initramfs.gz.tmp" "$OUT/initramfs.gz"

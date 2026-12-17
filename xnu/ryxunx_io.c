@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: APSL-2.0
-/* Host calls used by XNULinux's XnuDisk, XnuEthernet and XnuInput.
+/* Host calls used by XNULinux's disk, Ethernet, input, channel and GPU drivers.
  * This early port permits one synchronous PE transaction at a time.
  * The guest owns all memory referred to by the linux64 request objects. */
 #include "ryxunx_io.h"
 _Static_assert(LINUX64_ABI_VERSION == 8, "review the LINUX64 transport");
 _Static_assert(sizeof(struct linux64_input_event) == 8, "input wire format");
+_Static_assert(sizeof(struct linux64_hostcall_req) == 40, "message ABI");
 
 enum { RX_IO_ENXIO = 6, RX_IO_EINVAL = 22, RX_IO_ENODEV = 19, RX_IO_EIO = 5 };
 static unsigned int rx_io_active;
@@ -214,4 +215,24 @@ linux64_chan_state(unsigned int channel, unsigned long *in, unsigned long *out)
     *in = q.in;
     *out = q.out;
     return (unsigned int)rc;
+}
+
+/* The complete message, including the DRM header, is one transaction.
+ * The service protocol belongs to the caller. The kernel bounds both
+ * buffers even when the caller is another kernel component. */
+long
+linux64_hostcall(const void *request, unsigned long len, void *reply, unsigned long max)
+{
+    if (!rx_io_active) return -RX_IO_ENXIO;
+    if (!request || !reply || !len || !max ||
+        (uintptr_t)request > ~(uintptr_t)0 - len ||
+        (uintptr_t)reply > ~(uintptr_t)0 - max) return -RX_IO_EINVAL;
+    if (len > RX_HOSTCALL_LIMIT || max > RX_HOSTCALL_LIMIT) return -90; /* EMSGSIZE on Linux */
+    struct linux64_hostcall_req q = {
+        .req=request, .len=len, .reply=reply, .max=max, .result=-RX_IO_EIO
+    };
+    if (RX_INVOKE(LINUX64_CALL_HOSTCALL, &q) || q.req != request || q.reply != reply ||
+        q.len != len || q.max != max || q.result < -4095 || q.result > (long)max)
+        return -RX_IO_EIO;
+    return (long)q.result;
 }

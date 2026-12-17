@@ -65,6 +65,9 @@ test "$(cat /sys/class/block/nvme0n1p1/start)" = 2048
 grep -i 'usb tablet' /proc/bus/input/devices
 grep -i 'usb keyboard' /proc/bus/input/devices
 echo "RX PASS uefi nvme xhci tablet keyboard drm"
+if test -f /venus-fki; then
+    exec /bin/sh /venus-fki
+fi
 /panel-test /dev/dri/card0
 present() {
     if grep -q 'video=Virtual-1:1600x2560' /proc/cmdline; then
@@ -401,6 +404,10 @@ for i in 1 2; do
 done
 echo "RX PASS reload"
 if test -f /bridge-client; then
+    if test -f /panel.sha256; then
+        sha256sum -cs /panel.sha256
+        echo "RX PASS private metallib matched host digest"
+    fi
     timeout 10 sh -c 'until test -c /dev/vport0p1; do sleep .1; done'
     test "$(cat /sys/class/virtio-ports/vport0p1/name)" = org.ryxunx.m2v
     echo 'ryxunx   /   Metal AIR to Vulkan   /   waiting for Radeon results' >/dev/tty1

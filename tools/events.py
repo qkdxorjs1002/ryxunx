@@ -160,6 +160,17 @@ RULES = {
     "venus.clients": r"^255 clients: ok$",
     "venus.blobs": r"^more blobs than 1024 descriptors: ok$",
     "venus.raster": r"^RX PASS Venus Radeon 890M raster x3$",
+    "venus.fki_absent": r"^RX PASS Darwin DRM reports absent service$",
+    "venus.fki_context": r"^RX PASS Darwin DRM Venus calls=11 parameters=7 capset=4 bytes=160 context=matched$",
+    "venus.fki_submit": (r"^RX PASS Darwin Venus submission calls=[1-9]\d{0,6} bytes=[1-9]\d{0,10} "
+                         r"raster=4194304 control=4194303$"),
+    "venus.fki_msl": (r"^RX PASS Darwin Venus MSL calls=[1-9]\d{0,6} bytes=[1-9]\d{0,10} "
+                      r"words=4096000 bgra=4096000 control=4095999$"),
+    "venus.fki_done": r"^RX END Darwin Venus OK$",
+    "gpu.private_metallib": r"^RX PASS private metallib matched host digest$",
+    "gpu.translated": r"^RX PASS translated Metal shader digests$",
+    "efi.sample": r"^RX PASS disposable sample preserved disk and firmware metadata$",
+    "efi.handoff_timeout": r"^RX HALT disposable handoff without Darwin banner$",
     "gpu.air_compute": r"^RX PASS libxnu_m2v AIR Radeon 890M 3x1048576$",
     "gpu.air_raster": r"^RX PASS libxnu_m2v BGRA8 Radeon 890M 3x4096000$",
     "gpu.air_scanout": r"^RX PASS Radeon scanout=2560x1600 BGRA8$",

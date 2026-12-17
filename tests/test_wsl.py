@@ -37,11 +37,17 @@ class WSLLauncherTest(unittest.TestCase):
 
     def test_cli_rejects_mixed_inputs(self):
         for args in [["gpu", "--kc-data"], ["gpu-map", "--tcg"], ["setup", "--kc-data"],
+                     ["gpu-drm"], ["gpu-drm","--local-xnu","e"*64,"--mirror"],
+                     ["gpu-air","--metallib","e"*63], ["linux","--metallib","e"*64],
+                     ["tahoe-verify","--metallib","a"*64],["gpu-air","--metallib","../file"],
+                     ["gpu-drm","--open-xnu","7","e"*64,"--tcg"],
                      ["installer", "--kc-data"], ["development"], ["attach-installer","--tcg"],
                      ["tahoe", "--mirror"], ["gpu","--mirror"],
                      ["tahoe-save", "--tcg"], ["tahoe-save", "--cpu-percent", "25"],
                      ["tahoe-status","--drivers"], ["tahoe-status","--kc-data"],
                      ["tahoe-status","--trial","trial.abcd/efg"],
+                     ["tahoe-verify","--kc-data"], ["tahoe-start","--native-cpu"],
+                     ["tahoe-msu","--native-cpu"], ["tahoe-verify","--tcg"],
                      ["tahoe-msu", "--tcg"], ["tahoe-msu", "--kc-data"],
                      ["tahoe-start","--tcg"], ["tahoe-start", "--trial", "trial.aaaaaaa/"],
                      ["tahoe-fork"], ["tahoe-fork", "--checkpoint", "../a"],
@@ -70,6 +76,9 @@ class WSLLauncherTest(unittest.TestCase):
     def test_routes_and_privileges(self):
         digest="f"*64
         for args,expected in (
+                (["tahoe-verify","--trial","trial.abc12345","--native-cpu"],
+                 ["/usr/bin/env","RX_NATIVE_CPU=1","RX_TRIAL=trial.abc12345",
+                  "/bin/bash","tools/wsl-lab.sh","tahoe-verify","kvm","fixture"]),
                 (["tahoe-status","--trial","trial.abc12345"],
                  ["/usr/bin/env","RX_TRIAL=trial.abc12345","/bin/bash","tools/wsl-lab.sh","tahoe-status","kvm","fixture"]),
                 (["check","--local-xnu",digest,"--drivers","--mirror"],

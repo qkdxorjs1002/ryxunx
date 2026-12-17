@@ -87,6 +87,17 @@ case ${1:-} in
         done
         echo 'RX PASS WSL-only Radeon compute x3'
         ;;
+    gpu-drm)
+        [[ ${RX_LINKED:-0} == 1 && ${ACCEL:-kvm} == kvm ]] || exit 2
+        bash tools/venus-submit.sh
+        export GUEST_VENUS="$d/fki-icd/libvulkan_virtio.so"
+        export RX_VENUS=1
+        bash vm/build.sh
+        export LD_LIBRARY_PATH="$OUT/venus/install/lib:$LD_LIBRARY_PATH"
+        export LIBGL_DRIVERS_PATH=$ROOT/usr/lib/x86_64-linux-gnu/dri
+        export __EGL_VENDOR_LIBRARY_FILENAMES=$ROOT/usr/share/glvnd/egl_vendor.d/50_mesa.json
+        exec bash vm/run.sh
+        ;;
     gpu|gpu-map)
         export GPU_TEST=raster
         if [[ $1 == gpu-map ]]; then export GPU_TEST=mapped; fi

@@ -39,11 +39,17 @@ if [[ ${RX_DRIVERS:-0} == 1 ]]; then
     export RX_FIRMWARE="$lab/firmware"
 fi
 unset XNU_IMAGE RX_LINKED XNU_SHA256 XNU_DEVELOPMENT
+unset RX_METALLIB
+if [[ -n ${RX_MSL_SHA:-} ]]; then
+    [[ ( $mode == gpu-air || $mode == gpu-drm ) && $RX_MSL_SHA =~ ^[0-9a-f]{64}$ ]] || exit 2
+    export RX_METALLIB=$lab/air-test/msl/$RX_MSL_SHA/panel.metallib
+    python3 tools/check_msl.py "$RX_METALLIB" "$RX_MSL_SHA"
+fi
 if [[ ${3:-fixture} == kc ]]; then
     export XNU_IMAGE=$PWD/../local-media/BootKernelExtensions.kc
     [[ -f $XNU_IMAGE && ! -L $XNU_IMAGE ]] || { echo "Missing private KC" >&2; exit 1; }
 elif [[ ${3:-fixture} == open || ${3:-fixture} == local ]]; then
-    [[ $ACCEL == kvm && $mode =~ ^(linux|portrait|check|development|gpu-air)$ ]]
+    [[ $ACCEL == kvm && $mode =~ ^(linux|portrait|check|development|gpu-air|gpu-drm)$ ]]
     if [[ $3 == local ]]; then
         [[ ${4:-} =~ ^[a-f0-9]{64}$ && $# == 4 ]]
         export XNU_IMAGE=$lab/local/$4/kernel.development XNU_SHA256=$4
@@ -106,15 +112,21 @@ case $mode in
         fi
         ;;
     check) exec bash tools/check.sh --vm ;;
-    tahoe|tahoe-msu|tahoe-start)
+    tahoe|tahoe-msu|tahoe-start|tahoe-verify)
         [[ $ACCEL == kvm && -w /dev/kvm ]] || exit 1
         bash boot/build.sh
         export SYSTEM=recovery INSTALL_VM=1 CPU_PROFILE=intel-kvm VCPUS=4 PANEL=gpd60
         if [[ $mode == tahoe-msu ]]; then export SYSTEM=apple; fi
         if [[ $mode == tahoe-start ]]; then export SYSTEM=installed; fi
+        if [[ $mode == tahoe-verify ]]; then
+            export SYSTEM=installed RX_VOLATILE=1
+            if [[ ${RX_NATIVE_CPU:-0} == 1 ]]; then
+                export CPU_PROFILE=host VCPUS=24 PANEL=gpd
+            fi
+        fi
         exec bash boot/run.sh
         ;;
-    gpu-build|gpu|gpu-map) exec bash tools/wsl-gpu.sh "$mode" ;;
+    gpu-build|gpu|gpu-map|gpu-drm) exec bash tools/wsl-gpu.sh "$mode" ;;
     gpu-air|gpu-air-build) exec bash tools/m2v.sh "$mode" ;;
     linux|portrait)
         export PANEL=landscape

@@ -5,9 +5,25 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 repo=$PWD
 source sources.env
-[[ $(uname -s) == Darwin ]] || { echo 'Requires a Mac with Xcode 26' >&2; exit 2; }
+[[ $(uname -s) == Darwin ]] || { echo 'Requires Xcode and a macOS 26 SDK' >&2; exit 2; }
 : "${OUT:=$PWD/build}"
 : "${JOBS:=4}"
+kernel_make() {
+    # An XNU build can produce hundreds of MiB of interleaved compiler
+    # output. Keep the full local stream on a private Mac. In Actions,
+    # transmit bounded diagnostics and progress, never source listings.
+    if [[ ${GITHUB_ACTIONS:-} != true ]]; then
+        make -C src -j"$JOBS" "$@"
+        return
+    fi
+    make -C src -j"$JOBS" "$@" 2>&1 | LC_ALL=C awk '
+        NR%200000 == 0 {print "XNU build progress, " NR " messages processed"; fflush()}
+        /:[0-9]+:[0-9]+: (fatal )?error: |^make(\[[0-9]+\])?: \*\*\*|^ld: (error:|symbol|library)|^Undefined symbols/ {
+            if (++count<=25) {print "XNU " substr($0,1,360); fflush()}
+        }
+        END {print "XNU build stream processed " NR " messages"}
+    '
+}
 case ${RX_DISKLESS_PROVIDER:=0} in
     0) ;;
     1) [[ -z ${KDKROOT:-} && -z ${TRUSTCACHE_HEADERS:-} && -z ${XNU_EXTRA_HEADERS:-} ]] ||
@@ -128,7 +144,7 @@ args=(SDKROOT="$sdk" SDKROOT_RESOLVED="$sdk" HOST_SDKROOT_RESOLVED="$source_sdk"
       SDKVERSION="$version" PLATFORMPATH="$platform" PLATFORM=MacOSX ARCH_CONFIGS=X86_64
       KERNEL_CONFIGS=DEVELOPMENT DO_CTFMERGE=0 BUILD_WERROR=0)
 if [[ -n ${KDKROOT:-} ]]; then args+=("KDKROOT=$KDKROOT"); fi
-make -C src -j"$JOBS" "${args[@]}" installhdrs
+kernel_make "${args[@]}" installhdrs
 ditto src/BUILD/dst "$sdk"
 xcodebuild -project libdispatch/libdispatch.xcodeproj -target libfirehose_kernel \
     -sdk macosx -configuration Release ARCHS=x86_64 VALID_ARCHS=x86_64 \
@@ -157,7 +173,7 @@ if [[ -n ${KDKROOT:-} ]]; then
         if [[ -d $dir ]]; then platformflags="$platformflags -I$dir"; fi
     done
 fi
-make -C src -j"$JOBS" "${args[@]}" INCFLAGS_SDK="$sdkflags" INCFLAGS_PLATFORM="$platformflags"
+kernel_make "${args[@]}" INCFLAGS_SDK="$sdkflags" INCFLAGS_PLATFORM="$platformflags"
 kernel="$work/src/BUILD/obj/DEVELOPMENT_X86_64/kernel.development"
 if [[ ! -f $kernel ]]; then
     kernel=$(find "$work/src/BUILD" -type f -name kernel.development -print -quit)
@@ -173,7 +189,7 @@ done
 while read -r sym; do
     grep -Fqx "$sym" "$work/symbols" || { echo "Missing XNU service $sym" >&2; exit 1; }
 done <"$repo/xnu/hosted-io.exports"
-echo '::notice title=Intel XNU services::Verified CPU, clock, console, channel notifications and twelve driver calls'
+echo '::notice title=Intel XNU services::Verified CPU, clock, console, channel notifications and thirteen driver calls'
 if [[ $RX_DISKLESS_PROVIDER == 1 ]]; then
     grep -Fqx _rx_provider_ready "$work/symbols"
     grep -Fqx _rx_q35_discover "$work/symbols"

@@ -25,6 +25,7 @@ SERVICES = ("_rx_fki_io_activate", "_linux64_disk_rw", "_linux64_disk_size",
 BATTERY = ("_rx_fki_battery_publish", "_ryxunx_power_read")
 CHANNEL = ("_linux64_chan_open", "_linux64_chan_close", "_linux64_chan_state",
            "_linux64_chan_read", "_linux64_chan_write", "_rx_fki_chan_dispatch")
+HOSTCALL = ("_linux64_hostcall",)
 MEMORY = ("_rx_fki_memory_init", "_pmap_valid_page", "_pmap_free_pages",
           "_pmap_next_page", "_pmap_next_page_hi", "_pmap_next_page_large")
 LOCAL = ("_rx_fki_bind_cpu", "_rx_fki_cpu_geometry", "_cpu_number", "_scdatas", "_cpu_data_ptr")
@@ -117,7 +118,7 @@ def header(path, expected):
     required = {"_"+n for n in FUNCTIONS+DATA}
     table = {}
     for name, address in symbols(path):
-        if name in required or name == "_rx_fki_console_write" or name in MACHINE + SERVICES + BATTERY + MEMORY + LOCAL + CHANNEL:
+        if name in required or name == "_rx_fki_console_write" or name in MACHINE + SERVICES + BATTERY + MEMORY + LOCAL + CHANNEL + HOSTCALL:
             check(name not in table, "ambiguous kernel entry")
             table[name] = address
     check(required <= set(table), "missing platform symbols")
@@ -134,6 +135,10 @@ def header(path, expected):
         check(console and machine and len(set(services)) == len(SERVICES) and
               all(first <= a < end and list(table.values()).count(a) == 1 for a in services),
               "incomplete or invalid XNU I/O entry")
+    rpc = table.get(HOSTCALL[0])
+    if rpc is not None:
+        check(services and first <= rpc < end and list(table.values()).count(rpc) == 1,
+              "invalid XNU hostcall entry")
     channel = [table[n] for n in CHANNEL if n in table]
     if channel:
         check(services and len(set(channel)) == len(CHANNEL) and
@@ -182,6 +187,7 @@ def header(path, expected):
             f"#define RX_HAS_MACHINE {int(bool(machine))}\n" +
             f"#define RX_HAS_IO {int(bool(services))}\n" +
             f"#define RX_HAS_CHANNEL {int(bool(channel))}\n" +
+            f"#define RX_HAS_HOSTCALL {int(rpc is not None)}\n" +
             f"#define RX_HAS_BATTERY {int(bool(battery))}\n" +
             f"#define RX_HAS_MEMORY {int(memory)}\n" +
             f"#define RX_HAS_LOCAL {int(bool(local))}\n" +
@@ -201,5 +207,5 @@ if __name__ == "__main__":
     else:
         data = ("#define RX_LINKED 0\n#define RX_HAS_CONSOLE 0\n#define RX_HAS_MACHINE 0\n"
                 "#define RX_HAS_IO 0\n#define RX_HAS_BATTERY 0\n#define RX_HAS_MEMORY 0\n"
-                "#define RX_HAS_LOCAL 0\n#define RX_HAS_CHANNEL 0\n")
+                "#define RX_HAS_LOCAL 0\n#define RX_HAS_CHANNEL 0\n#define RX_HAS_HOSTCALL 0\n")
     args.output.write_text(data, encoding="ascii")

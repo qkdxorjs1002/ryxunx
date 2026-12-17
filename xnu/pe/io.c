@@ -12,6 +12,46 @@ _Static_assert(RX_IO_BYTES == RX_RAM_PAGE_BYTES, "GPT transfer window");
 #endif
 _Static_assert(RX_IO_LIMIT == RX_IO_BYTES, "bounce window size");
 _Static_assert(RX_IO_GATE == RX_PLATFORM + RX_PLATFORM_TEXT - RX_IO_PAGE, "service page");
+#if RX_HAS_HOSTCALL
+#define RX_VENUS_CODE __attribute__((section(".hostcall.venus")))
+#include "../ryxunx_venus.h"
+_Static_assert(RX_HOSTCALL_LIMIT == RX_RPC_BYTES && (int)LINUX64_CALL_HOSTCALL == RX_HOST_CALL,
+               "host service ABI");
+#ifdef RX_TEST_IO
+static unsigned char rx_rpc_buffer[RX_RPC_BYTES];
+#else
+#define rx_rpc_buffer ((unsigned char *)RX_RPC_BASE)
+#endif
+/* Keep the measured Mach-O entry at the actual call boundary. The
+ * protocol code receives an ordinary C function, never a raw kernel
+ * address for interprocedural specialization. */
+static long venus_send(const void *request, unsigned long len, void *reply, unsigned long max)
+{
+    return ((__typeof__(&linux64_hostcall))RX_XNU_linux64_hostcall)(request,len,reply,max);
+}
+__attribute__((section(".hostcall.venus"),noinline))
+static void venus_probe(struct rx_venus_status *report)
+{
+    rx_venus_probe(venus_send,report);
+}
+
+/* The request is already in the dedicated NX transfer window. Revalidate
+ * the pointer-free command there, then pass a small ACK back on our stack.
+ * A kernel CPU never dereferences the render process's address space. */
+__attribute__((section(".hostcall.submit"),noinline))
+static void venus_submit(struct rx_exec_state *s)
+{
+    const struct rx_exec_message *p=(const void *)rx_rpc_buffer;
+    struct rx_exec_header ack;
+    if (s->completed || s->status || !rx_exec_valid(p,s->bytes) || s->token!=p->h.client) {
+        s->status=-22;
+        return;
+    }
+    long n=venus_send(p,s->bytes,&ack,sizeof(ack));
+    s->status=n<0 ? (int)n : n!=(long)sizeof(ack) || !rx_exec_ack(&ack,s->token) ? -71 : ack.status;
+    s->completed=1;
+}
+#endif
 #if RX_HAS_CHANNEL
 _Static_assert((int)LINUX64_CALL_CHAN == RX_CHAN_CALL &&
                (int)LINUX64_CHAN_OP_OPEN == RX_CHAN_OPEN &&
@@ -45,7 +85,8 @@ static long issue(unsigned int op, uint64_t pos, uint64_t size)
 {
     struct rx_io *w = ctx.wire;
     uint64_t seq = ++ctx.sequence;
-    if (!ctx.parent || seq > RX_IO_MAX_CALLS || size > RX_IO_BYTES)
+    if (!ctx.parent || seq > RX_IO_MAX_CALLS ||
+        size > (op == RX_HOST_CALL ? RX_RPC_BYTES : RX_IO_BYTES))
         return -1;
     w->version = RX_IO_VERSION;
     w->op = op;
@@ -92,6 +133,25 @@ int rx_io_gate(unsigned int op, void *request)
 {
     if (!ctx.parent || !ctx.wire || !request) return -1;
     switch (op) {
+#if RX_HAS_HOSTCALL
+    case LINUX64_CALL_HOSTCALL: {
+        struct linux64_hostcall_req *q=request;
+        if ((ctx.phase!=RX_REQUEST_DRM && ctx.phase!=RX_REQUEST_SUBMIT) || !q->req || !q->reply ||
+            !q->len || !q->max || q->len>RX_RPC_BYTES || q->max>RX_RPC_BYTES) return -1;
+        if (ctx.phase==RX_REQUEST_SUBMIT) {
+            if (q->req!=rx_rpc_buffer || q->len!=ctx.wire->submit.bytes ||
+                q->max!=sizeof(struct rx_exec_header)) return -1;
+        } else {
+            for (unsigned long i=0; i<q->len; ++i)
+                rx_rpc_buffer[i]=((const unsigned char *)q->req)[i];
+        }
+        q->result=issue(op,q->max,q->len);
+        if (q->result>(long)q->max || q->result< -4095) return -1;
+        for (long i=0; i<q->result; ++i)
+            ((unsigned char *)q->reply)[i]=rx_rpc_buffer[i];
+        return 0;
+    }
+#endif
 #if RX_HAS_CHANNEL
     case LINUX64_CALL_CHAN: {
         struct linux64_chan_req *q = request;
@@ -292,6 +352,16 @@ int rx_io_job(struct rx_context *active)
     int rc;
     if (active->phase == RX_REQUEST_DEVICES) rc = device_probe();
     else if (active->phase == RX_REQUEST_FRAME) rc = peer_packet(&active->wire->frame);
+#if RX_HAS_HOSTCALL
+    else if (active->phase == RX_REQUEST_DRM) {
+        venus_probe(&active->wire->venus);
+        rc=0;
+    }
+    else if (active->phase == RX_REQUEST_SUBMIT) {
+        venus_submit(&active->wire->submit);
+        rc=0;
+    }
+#endif
 #if RX_HAS_CHANNEL
     else if (active->phase == RX_REQUEST_CHANNEL) {
         /* An invalid peripheral reply must not abort the PE transaction.
@@ -313,7 +383,8 @@ int rx_io_step(struct rx_boot_record *r, struct rx_io *io)
     if (!r || !io || !r->session) return 57;
     if (r->request != RX_REQUEST_GPT && r->request != RX_REQUEST_CHECK_DISK &&
         !(RX_HAS_IO && (r->request == RX_REQUEST_DEVICES || r->request == RX_REQUEST_FRAME)) &&
-        !(RX_HAS_CHANNEL && r->request == RX_REQUEST_CHANNEL)) return 57;
+        !(RX_HAS_CHANNEL && r->request == RX_REQUEST_CHANNEL) &&
+        !(RX_HAS_HOSTCALL && (r->request == RX_REQUEST_DRM || r->request == RX_REQUEST_SUBMIT))) return 57;
     if (ctx.child) {
         if (io != ctx.wire || r != ctx.record || r->request != ctx.phase ||
             r->session != ctx.session || io->state != RX_IO_REPLY) return 58;

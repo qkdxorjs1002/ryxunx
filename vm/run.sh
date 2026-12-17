@@ -48,6 +48,21 @@ cp "$OVMF/OVMF_VARS_4M.fd" "$tmp/vars.fd"
 log=$tmp/test.log
 kernel_log=$tmp/kernel.log
 launcher=()
+vm_title='ryxunx | x86_64 | GPD validation'
+machine="q35,accel=$ACCEL"
+memory=()
+display=gtk,zoom-to-fit=on
+observer=(python3 vm/observe.py "$tmp")
+if [[ ${RX_VENUS:-0} == 1 ]]; then
+    [[ $ACCEL == kvm && ${RX_LINKED:-0} == 1 && $RX_MIRROR == 0 && ${RX_M2V:-0} == 0 ]] || exit 2
+    machine+=,memory-backend=mem
+    memory=(-object "memory-backend-memfd,id=mem,size=${RAM}M,share=on")
+    display=gtk,gl=on,zoom-to-fit=on
+    video=virtio-vga-gl,hostmem=512M,blob=on,venus=on,romfile=
+    vm_title='ryxunx | Darwin FKI + Venus | Radeon 890M'
+    # The Venus test renders off-screen and has its own pixel verifier.
+    observer=(cat)
+fi
 if [[ ${RX_M2V:-0} == 1 ]]; then
     : "${M2V:?Missing local Metal bridge}"
     launcher=(python3 vm/gpu/stream.py)
@@ -56,7 +71,7 @@ rc=0
 # QEMU's Q35 DSDT revision 1 limits AML arithmetic to 32 bits, including
 # SSDTs. Keep this virtual machine's PCI registers inside that aperture.
 timeout --kill-after=5 360 "${launcher[@]}" qemu-system-x86_64 -nodefaults -no-user-config \
-    -machine "q35,accel=$ACCEL" -cpu "$cpu" -smp "sockets=1,cores=$CORES,threads=$THREADS" -m "$RAM" \
+    -machine "$machine" "${memory[@]}" -cpu "$cpu" -smp "sockets=1,cores=$CORES,threads=$THREADS" -m "$RAM" \
     -smbios type=1,product=ryxunx-fki-test \
     -global ICH9-LPC.disable_s3=0 -acpitable "file=$OUT/battery.aml" \
     -fw_cfg name=opt/ovmf/X-PciMmio64Mb,string=0 \
@@ -64,8 +79,8 @@ timeout --kill-after=5 360 "${launcher[@]}" qemu-system-x86_64 -nodefaults -no-u
     -device ivshmem-plain,id=rx-battery,addr=0xd,memdev=rx-telemetry \
     -drive "if=pflash,format=raw,readonly=on,file=$OVMF/OVMF_CODE_4M.fd" \
     -drive "if=pflash,format=raw,file=$tmp/vars.fd" \
-    -L "$ROOT/usr/share/qemu" -name 'ryxunx | x86_64 | GPD validation' \
-    -display gtk,zoom-to-fit=on -serial "file:$kernel_log" -serial stdio -monitor none -no-reboot \
+    -L "$ROOT/usr/share/qemu" -name "$vm_title" \
+    -display "$display" -serial "file:$kernel_log" -serial stdio -monitor none -no-reboot \
     -qmp "unix:$tmp/monitor,server=on,wait=off" \
     -device "$video,xres=2560,yres=1600" "${secondary[@]}" -device qemu-xhci,id=usb \
     -device usb-kbd,bus=usb.0 -device usb-tablet,bus=usb.0 \
@@ -75,15 +90,40 @@ timeout --kill-after=5 360 "${launcher[@]}" qemu-system-x86_64 -nodefaults -no-u
     -netdev hubport,id=wire1,hubid=8 -device e1000e,netdev=wire1,romfile= \
     -kernel "$KERNEL" -initrd "$OUT/initramfs.gz" \
     -append "console=tty0 console=ttyS0,115200 video=Virtual-1:${physical}MR@144e rx_idle=$RX_IDLE rx_mirror=$RX_MIRROR net.ifnames=0 oops=panic panic=1 loglevel=7" \
-    2>&1 | python3 vm/observe.py "$tmp" | stdbuf -oL tr -d '\r' | tee "$log" || rc=$?
+    2>&1 | "${observer[@]}" | stdbuf -oL tr -d '\r' | tee "$log" || rc=$?
 [[ -f $kernel_log ]] || { echo 'Missing kernel console' >&2; exit 1; }
 tr -d '\r' < "$kernel_log" >"$tmp/kernel.clean"
+if [[ ${RX_VENUS:-0} == 1 ]]; then
+    mv "$tmp/kernel.clean" "$OUT/venus-fki-kernel.log"
+    mv "$log" "$OUT/venus-fki.log"
+    log=$OUT/venus-fki.log
+    if ((rc)); then tail -20 "$OUT/venus-fki-kernel.log" >&2; exit "$rc"; fi
+    grep -Fq 'reboot: Power down' "$OUT/venus-fki-kernel.log"
+    [[ $(grep -Fxc 'RX PASS Darwin DRM reports absent service' "$log") == 2 ]]
+    [[ $(grep -Fxc 'RX PASS Darwin DRM Venus calls=11 parameters=7 capset=4 bytes=160 context=matched' "$log") == 3 ]]
+    [[ $(grep -c '^RX PASS Darwin Venus submission calls=[1-9][0-9]* bytes=[1-9][0-9]* raster=4194304 control=4194303$' "$log") == 3 ]]
+    runs=3
+    if [[ -n ${RX_METALLIB:-} ]]; then
+        runs=6
+        grep -Fqx 'RX PASS translated Metal shader digests' "$log"
+        [[ $(grep -c '^RX PASS Darwin Venus MSL calls=[1-9][0-9]* bytes=[1-9][0-9]* words=4096000 bgra=4096000 control=4095999$' "$log") == 3 ]]
+    fi
+    [[ $(grep -c '^device: .*Venus.*Radeon.*890M' "$log") == "$runs" ]]
+    [[ $(grep -c '^raster .*matching=4194304 negative_control=4194303' "$log") == 3 ]]
+    grep -Fqx 'RX END Darwin Venus OK' "$log"
+    if grep -aE 'WARNING: CPU|BUG:|Oops:|Kernel panic|RX FAIL|Call Trace:|soft lockup' "$log" "$OUT/venus-fki-kernel.log"; then exit 1; fi
+    echo 'RX PASS Darwin DRM service and FKI Venus raster x3'
+    exit 0
+fi
 mv "$tmp/kernel.clean" "$OUT/guest-kernel.log"
 mv "$log" "$OUT/guest.log"
 log=$OUT/guest.log
 if ((rc)); then tail -30 "$OUT/guest-kernel.log" >&2; exit "$rc"; fi
 grep -Fq 'reboot: Power down' "$OUT/guest-kernel.log"
 grep -Fqx 'RX PASS scanout=2560x1600 pixels=6' "$log"
+if [[ -n ${RX_METALLIB:-} ]]; then
+    grep -Fqx 'RX PASS private metallib matched host digest' "$log"
+fi
 if [[ $RX_MIRROR == 1 ]]; then
     [[ $(grep -c '^RX PASS mirror=1920x1080 fit=1728x1080 border=96$' "$log") == $((2+RX_IDLE)) ]]
 fi

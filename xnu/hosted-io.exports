@@ -9,4 +9,5 @@ _linux64_chan_close
 _linux64_chan_read
 _linux64_chan_write
 _linux64_chan_state
+_linux64_hostcall
 _ryxunx_power_read

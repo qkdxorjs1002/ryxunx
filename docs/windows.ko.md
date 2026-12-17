@@ -78,6 +78,7 @@ VM은 부팅과 두 절전 복귀 시점에 모듈 19개가 적재됐는지, 펌
 | `Run-VM.cmd gpu-build` | 로컬 Mesa·virglrenderer 빌드 및 WSL 자체의 GPU 연산 |
 | `Run-VM.cmd gpu` | 화면에 표시되는 별도 Linux VM에서 Radeon 890M의 GPU 내부 연산·래스터화 |
 | `Run-VM.cmd gpu-map` | 같은 GPU의 호스트 가시 메모리 할당·공유·읽기 시험 |
+| `Run-VM.cmd gpu-drm --local-xnu 해시` | XNU의 호스트 호출, Venus 장치 기능과 제출, AMD 연산 및 오류 대조군 검사 |
 | `Run-VM.cmd gpu-air-build` | XNU의 Metal 플러그인과 같은 C 인터페이스를 쓰는 변환 라이브러리와 전용 시험 프로그램 빌드 |
 | `Run-VM.cmd gpu-air` | VM에서 보낸 Metal 중간 코드와 버퍼를 이 PC의 Radeon으로 처리하고 읽기 결과 대조 |
 | `Run-VM.cmd tahoe` | 별도 Intel CPU 프로필의 Tahoe 복구 환경과 개인 설치 디스크 |
@@ -86,6 +87,7 @@ VM은 부팅과 두 절전 복귀 시점에 모듈 19개가 적재됐는지, 펌
 | `Run-VM.cmd tahoe-fork --checkpoint 이름` | 검증이 끝난 사본에서 별도의 쓰기 가능한 시험 VM 생성 |
 | `Run-VM.cmd tahoe-msu` | 설치 앱이 저장한 다음 단계 또는 복원용 RAM 디스크로 부팅 |
 | `Run-VM.cmd tahoe-start` | 설치 마지막 단계 또는 설치된 시스템의 원본 Intel 부팅 파일 실행 |
+| `Run-VM.cmd tahoe-verify` | 설치된 시스템의 일회성 부팅 관찰. `--native-cpu`로 이 PC의 AMD 프로필 선택 |
 
 `--tcg`는 Linux 시험에서만 사용할 수 있는 CPU 에뮬레이션 옵션입니다.
 개발 PC의 CPU 특성과 성능을 그대로 검증하는 용도로는 적합하지 않습니다.
@@ -149,7 +151,7 @@ Darwin I/O 빌드에서는 부팅과 절전 복귀마다 VM의 USB 포인터 이
 도착했다는 응답을 받고 그다음 키를 보냅니다.
 VM의 VT 프로그램이 기록한 4KiB 이하의 표본을 일회성 입력 장치에 전달합니다.
 이후 같은 Darwin 안의 전송 및 수신 함수로 Linux의 xnu0에 ARP 요청을 보내 응답을 대조합니다.
-전원과 채널까지 포함한 다섯 드라이버의 오브젝트 빌드와 함수별 실행 검사는 별개입니다. 아직 IOKit의
+전원과 채널, 그래픽 탐색까지 포함한 여섯 드라이버의 오브젝트 빌드와 함수별 실행 검사는 별개입니다. 아직 IOKit의
 드라이버 매칭과 macOS 안에서의 실제 장치 사용을 확인하지 못했습니다.
 
 S3 복귀 뒤에도 세션을 유지해 가상 WPA2 단말과 사설 e1000e 케이블을 검사합니다.
@@ -218,6 +220,35 @@ GPU 전용 텍스처를 공유 버퍼에 복사하고 매번 2560×1600 BGRA8 �
 한 픽셀만 바꾼 대조군에서 오류가 정확히 한 개 나오는지도 검사합니다.
 두 번째 화면은 VM에 그대로 표시하고, 가상 패널과 미러의 경계와 색을 다시 확인합니다.
 오래된 시험용 셰이더 파일만 있으면 `gpu-air-build`를 다시 실행합니다.
+
+### Apple 컴파일러의 결과로 검사하기
+
+[Mac 빌드](mac.ko.md)에서 직접 만든 `panel.metallib`를 개인 WSL 폴더
+`~/ryxunx-lab/air-test/msl/<소문자 SHA-256>/panel.metallib`에 0600 권한으로 보관합니다.
+두 명령 모두 `gpu-build`와 `gpu-air-build`를 끝낸 환경을 사용합니다. `gpu-drm`은
+XNU에 `linux64_hostcall`이 포함돼야 합니다. 첫 실행 때 전용 Mesa 드라이버를 빌드합니다.
+
+```powershell
+$digest = Read-Host 'kernel.development SHA-256'
+$shader = Read-Host 'panel.metallib SHA-256'
+.\Run-VM.cmd gpu-air --local-xnu $digest --metallib $shader --drivers --mirror
+.\Run-VM.cmd gpu-drm --local-xnu $digest --metallib $shader
+```
+
+`gpu-air`는 원본의 원격 C 인터페이스와 소켓 쌍으로 WSL에서 셰이더를 처리하고 VM에서
+결과를 표시합니다. `gpu-drm`은 Linux가 가상 GPU의 렌더 파일과 버퍼를 소유하고
+XNU 초기 플랫폼의 호스트 호출을 거쳐 실제 Venus 제출과 완료 신호를 처리합니다.
+첫째, 원본 `xnudrmd`와 Linux 직접 조회를 비교해 일곱 기능, 160바이트의 기능 표와
+컨텍스트 생성을 확인합니다. 둘째, 전용 Mesa가 보낸 EXECBUFFER와 XNU를 거쳐 서비스가
+받은 바이트를 비교하고 VM 안의 렌더 파일에만 제출합니다. Vulkan 명령 본문은
+Venus의 공유 큐에 있고, 제출 요청과 큐 알림은 FKI로 이동합니다.
+
+기본 셰이더는 4,194,304개 일치와 4,194,303개 대조군을 세 번 검사합니다.
+`--metallib`를 추가하면 이 PC의 Vulkan 프로필로 세 단계를 SPIR-V로 변환해
+계산 결과 4,096,000개와 BGRA8 픽셀 4,096,000개를 각각 세 번 확인합니다.
+검사 기준을 한 위치만 바꿨을 때 각각 4,095,999개가 일치해야 합니다.
+이 경로의 메모리는 GPU 내부에 둡니다. Metal 앱의 사용자 공간 호출, macOS의
+IOSurface 공유, 물리 장치에서의 RADV 실행은 별도로 검증해야 합니다.
 
 사용하는 WSL D3D12 기반 Vulkan 드라이버는 비준수 경고를 출력합니다.
 Metal과의 부동소수점 반올림 및 색 변환 차이도 남아 있습니다.
@@ -300,6 +331,19 @@ $trial = Read-Host 'New trial 뒤에 표시된 이름'
 UUID와 플래그, 커널 모음, 원본 EFI 파일을 확인합니다. 시스템 루트 해시와 서명 파일의
 존재만 검사하며 실제 인증은 Apple 부팅 코드에 맡깁니다. 개인 VM에서 26.7.4의
 일반 시스템 선택까지 확인했지만 DSMOS 대기 이후 로그인 화면은 확인되지 않았습니다.
+
+### 설치된 상태로만 일회성 부팅
+
+```powershell
+.\Run-VM.cmd tahoe-verify --trial $trial
+.\Run-VM.cmd tahoe-verify --trial $trial --native-cpu
+```
+
+두 명령은 실행 중인 VM과 템플릿 이관 도중의 볼륨을 거부합니다. 전용 가상 디스크는
+QEMU의 임시 QCOW2 계층으로 열고 펌웨어 변수는 복사해 사용합니다. 외부 연결은
+차단하고, 240초 뒤 시험을 종료하며 임시 변경을 버립니다. AMD 설정은 12코어 24스레드와
+144Hz 요청, Intel 비교 설정은 4 vCPU와 60Hz 요청입니다. 실제 화면은 펌웨어 및
+커널의 진행 단계에 따라 달라집니다. 설치를 이어가거나 데이터를 남기려면 이 모드를 쓰지 마세요.
 
 ## 잠시 멈추거나 문제를 기록할 때
 

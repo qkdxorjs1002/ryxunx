@@ -9,7 +9,7 @@ case ${1:-} in
     ''|--vm) ;;
     *) echo "Usage: bash tools/check.sh [--vm]" >&2; exit 2 ;;
 esac
-for script in boot/*.sh host/*.sh mac/*.sh tools/*.sh vm/*.sh vm/init vm/venus-init ryxunx-diag; do
+for script in boot/*.sh host/*.sh mac/*.sh tools/*.sh vm/*.sh vm/gpu/*.sh vm/gpu/venus-fki vm/init vm/venus-init ryxunx-diag; do
     bash -n "$script"
 done
 mkdir -p "$OUT"

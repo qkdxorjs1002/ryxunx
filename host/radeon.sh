@@ -12,8 +12,8 @@ for render in /sys/class/drm/renderD*; do
     [[ -r $dev/vendor && -r $dev/device ]] || continue
     [[ $(<"$dev/vendor") == 0x1002 && $(<"$dev/device") == 0x150e ]] || continue
     [[ $(basename "$(readlink -f "$dev/driver")") == amdgpu ]] || continue
-    node="/dev/${render##*/}"
-    [[ -r $node && -w $node ]] || continue
+    node="/dev/dri/${render##*/}"
+    [[ -c $node && -r $node && -w $node ]] || continue
     [[ -x $dir/bridge-src/xnudrmd && -x $dir/install/libexec/virgl_render_server ]] || exit 1
     icds=(/usr/share/vulkan/icd.d/radeon_icd*.json)
     for icd in "${icds[@]}"; do

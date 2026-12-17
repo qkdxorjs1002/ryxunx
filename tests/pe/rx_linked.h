@@ -6,6 +6,8 @@
 #endif
 #define RX_HAS_IO 1
 #define RX_HAS_CHANNEL 1
+#define RX_HAS_HOSTCALL 1
+#define RX_XNU_linux64_hostcall ((uintptr_t)linux64_hostcall)
 #define RX_XNU_linux64_chan_open ((uintptr_t)linux64_chan_open)
 #define RX_XNU_linux64_chan_close ((uintptr_t)linux64_chan_close)
 #define RX_XNU_linux64_chan_read ((uintptr_t)linux64_chan_read)

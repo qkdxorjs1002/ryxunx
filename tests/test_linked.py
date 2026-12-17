@@ -165,7 +165,7 @@ class DevelopmentBoot(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "XNU I/O entry"):
                 linked.header(self.path,digest(image))
         declared = (Path(__file__).resolve().parents[1]/"xnu/hosted-io.exports").read_text()
-        public = linked.SERVICES[1:]+linked.BATTERY[1:]+linked.CHANNEL[:-1]
+        public = linked.SERVICES[1:]+linked.BATTERY[1:]+linked.CHANNEL[:-1]+linked.HOSTCALL
         self.assertEqual(set(public),set(declared.splitlines()))
         self.assertEqual(len(public),len(declared.splitlines()))
         entries["rx_fki_battery_publish"] = TEXT+P+424
@@ -187,6 +187,13 @@ class DevelopmentBoot(unittest.TestCase):
             self.path.write_bytes(image)
             return linked.header(self.path,digest(image))
         self.assertIn("RX_HAS_CHANNEL 0",render(entries))
+        self.assertIn("RX_HAS_HOSTCALL 0",render(entries))
+        self.assertIn("RX_HAS_HOSTCALL 1",render(dict(entries,linux64_hostcall=TEXT+P+336)))
+        # The Mach-O reader discards addresses outside kernel space.
+        self.assertIn("RX_HAS_HOSTCALL 0",render(dict(entries,linux64_hostcall=0)))
+        for address in (CONST,HIB,TEXT+P+512,entries["rx_fki_console_write"]):
+            with self.assertRaises(ValueError):
+                render(dict(entries,linux64_hostcall=address))
         entries.update({name[1:]:TEXT+P+272+8*i for i,name in enumerate(linked.CHANNEL)})
         self.assertIn("RX_HAS_CHANNEL 1",render(entries))
         for name in linked.CHANNEL:

@@ -1,0 +1,28 @@
+--- a/src/virtio/vulkan/meson.build
++++ b/src/virtio/vulkan/meson.build
+@@ -132,6 +132,7 @@
+   libvn_files += files(
+     'vn_renderer_sim_syncobj.c',
+     'vn_renderer_virtgpu.c',
++    'ryxunx_submit.c',
+   )
+   vn_deps += dep_libdrm
+ elif host_machine.system() == 'darwin'
+--- a/src/virtio/vulkan/vn_renderer_virtgpu.c
++++ b/src/virtio/vulkan/vn_renderer_virtgpu.c
+@@ -98,10 +98,15 @@
+    struct util_sync_provider *sync;
+ };
+ 
++int ryxunx_virtgpu_submit(int fd, struct drm_virtgpu_execbuffer *args);
++
+ static inline int
+ virtgpu_ioctl(struct virtgpu *gpu, unsigned long request, void *args)
+ {
++   if (request == DRM_IOCTL_VIRTGPU_EXECBUFFER)
++      return ryxunx_virtgpu_submit(gpu->fd, args);
++
+    return drmIoctl(gpu->fd, request, args);
+ }
+ 
+ static uint64_t
