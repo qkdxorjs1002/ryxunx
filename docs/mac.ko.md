@@ -10,7 +10,7 @@
 | 공개 XNU | [xnu-12377.121.6](https://github.com/apple-oss-distributions/xnu/tree/xnu-12377.121.6), Darwin 25.5.0 |
 | KDK | [Apple Developer 다운로드](https://developer.apple.com/download/all/?q=Kernel%20Debug%20Kit)에서 Kernel Debug Kit 26.5 build **25F71**. x86_64 커널이 있어야 합니다. |
 | 커널 모음의 대상 | KDK와 빌드 번호가 같은 Tahoe 26.5의 로컬 시스템 볼륨 |
-| 툴체인 | Xcode 26.x, macOS SDK 26.x, Python 3, Git, CMake, Ninja |
+| 툴체인 | Xcode와 macOS SDK 26.x, Python 3, Git, CMake, Ninja |
 | 결과 폴더 | 기본값 `~/ryxunx-build/intel-tahoe-…`. 실행할 때마다 새 폴더를 만듭니다. |
 
 [Apple의 XNU 빌드 안내](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/README.md)에
@@ -32,7 +32,16 @@ M4 Pro 등 Apple Silicon에서도 Mac 자체의 OS를 바꿀 필요가 없습니
 python3 mac/kdk.py check-host
 ```
 
-Xcode가 여럿이면 해당 터미널의 `DEVELOPER_DIR`로 Xcode 26.x를 지정합니다.
+Xcode가 여럿이면 해당 터미널의 `DEVELOPER_DIR`로 지정할 수 있습니다.
+M4 Pro에서 Xcode 27.0과 Command Line Tools의 26.5 SDK를 함께 사용해
+Intel 커널과 IOKit 오브젝트를 빌드했습니다. 이 구성에서는 아래처럼
+설치된 SDK를 지정합니다. 시스템의 기본 Xcode 선택은 유지됩니다.
+
+```sh
+export RX_SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
+python3 mac/kdk.py check-host
+```
+
 전체 커널 모음 단계에는 **Intel용 Tahoe 26.5 (25F71)** 시스템 볼륨이 필요합니다.
 다음 명령은 현재 루트가 대상과 일치하는 경우에만 사용합니다.
 
@@ -62,6 +71,14 @@ python3 mac/kdk.py build
 그 폴더 아래에서 `TrustCache/API.h`, `CoreEntitlements/V2/{API,Kernel}.h`,
 `CodeSignature/Entitlements.h`를 찾습니다. XNU의 make 처리에 공백이 섞이지 않도록
 KDK와 빌드 폴더에는 공백이 없는 경로를 사용합니다. 개발용 SDK 사본에만 변경을 적용합니다.
+25F71의 경우 KDK와 KDK SDK의 두 페이로드가 같은 디렉터리 트리에 있어야 합니다.
+검사기가 Kernel.framework의 `PrivateHeaders/platform`과
+`System/Library/KernelSupport`에 분리된 CoreEntitlements 헤더를 찾아 작업 폴더에서 합칩니다.
+
+기본 빌드는 공개 저장소의 고정 커밋을 사용합니다. `RX_APPLE_INPUTS`를 지정하면
+`xnu-12377.121.6.tar.gz`, `AvailabilityVersions.tar.gz`, `libdispatch.tar.gz`를
+그 폴더에서 읽고 [빌드 스크립트](../mac/kernel.sh)의 SHA-256과 대조합니다.
+다른 의존성은 여전히 네트워크가 필요할 수 있습니다.
 
 `kernel.compile-check`는 이전 공개 TrustCache 헤더를 사용한 결과입니다. 소스 호환성과
 격리된 디스크 없는 초기 부팅 시험에만 사용하며 아래의 KDK 모음 입력으로 받지 않습니다.
@@ -81,6 +98,8 @@ python3 mac/kdk.py collection --volume "/Volumes/Tahoe 26.5"
 Apple의 Intel 공개 XNU 안내에 따라 링크할 수 없는 AppleIntelTGLGraphicsFramebuffer는
 모음에서 제외합니다. Apple의 인증 검사를 켠 상태에서 유효한 KDK와 서명이 필요합니다.
 `kmutil`에서 거절하면 오류를 기록하고 중단합니다.
+사용자 폴더에만 전개한 25F71 키트로는 실제로 `Missing Developer Kit`가 발생했습니다.
+키트 내부의 버전 정보와 확장만으로는 완전한 시스템 볼륨을 대신할 수 없습니다.
 
 성공 시 `BootKernelExtensions.kc`, `SystemKernelExtensions.kc`, `manifest.json`이
 생성됩니다. 검사기가 실제 Mach-O 멤버를 열어 커널·corecrypto·AppleImage4·AMFI·APFS가 모두 있는지
@@ -90,16 +109,24 @@ Apple의 Intel 공개 XNU 안내에 따라 링크할 수 없는 AppleIntelTGLGra
 
 ## Intel IOKit 드라이버 검사
 
-Xcode 26에서 `bash mac/drivers.sh`를 실행합니다. XnuDisk, XnuInput, XnuEthernet과
+26.x SDK로 `bash mac/drivers.sh`를 실행합니다. XnuDisk, XnuInput, XnuEthernet, XnuChan과
 Linux 전원 상태를 IOPMPowerSource에 전달하는 RyxunxPower를
 각각 x86_64 오브젝트로 컴파일합니다. SDK에서 빠진 HID 헤더는
 [IOHIDFamily](https://github.com/apple-oss-distributions/IOHIDFamily/tree/e31e90a24c27ad6cbe981650d12a1a4124065b03)에서,
 이더넷은 [IONetworkingFamily](https://github.com/apple-oss-distributions/IONetworkingFamily/tree/bb910e2b458939f6b1f53c0fa6907f258b431ea4)와
 동일한 XNU 태그의 네트워크 인터페이스 및 버퍼 헤더에서 가져옵니다.
+XnuChan의 대기 큐와 이벤트에 필요한 내부 선언도 같은 XNU 태그에서 가져옵니다.
 
 스크립트는 각 오브젝트의 시작·종료 함수와 필요한 `linux64_*` 및 `ryxunx_power_read` 호출을 대조합니다.
 이 결과만으로 커널 모음에 연결되거나 장치가 인식됐다고 판단할 수 없습니다.
 Mac에 드라이버를 설치하거나 적재하지 않습니다.
+
+## 이 PC의 VM으로 커널 전달
+
+빌드 완료 시 출력된 `kernel.development` 파일 하나와 SHA-256을 사용합니다.
+Mac에서 `shasum -a 256`으로 값을 확인합니다. 본인의 안전한 전송 경로로 이 파일만
+WSL의 개인 디렉터리에 복사한 뒤 [Windows 실행 절차](windows.ko.md)를 따릅니다.
+KDK, SDK, 계정 정보와 빌드 로그를 함께 보내지 않습니다.
 
 ## Mac 자체의 UI와 그래픽 확인
 

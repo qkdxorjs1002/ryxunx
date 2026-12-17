@@ -12,6 +12,15 @@ _Static_assert(RX_IO_BYTES == RX_RAM_PAGE_BYTES, "GPT transfer window");
 #endif
 _Static_assert(RX_IO_LIMIT == RX_IO_BYTES, "bounce window size");
 _Static_assert(RX_IO_GATE == RX_PLATFORM + RX_PLATFORM_TEXT - RX_IO_PAGE, "service page");
+#if RX_HAS_CHANNEL
+_Static_assert((int)LINUX64_CALL_CHAN == RX_CHAN_CALL &&
+               (int)LINUX64_CHAN_OP_OPEN == RX_CHAN_OPEN &&
+               (int)LINUX64_CHAN_OP_CLOSE == RX_CHAN_CLOSE &&
+               (int)LINUX64_CHAN_OP_READ == RX_CHAN_READ &&
+               (int)LINUX64_CHAN_OP_WRITE == RX_CHAN_WRITE &&
+               (int)LINUX64_CHAN_OP_STATE == RX_CHAN_STATE &&
+               LINUX64_EVENT_CHAN(1) == RX_CHAN_EVENT, "channel ABI");
+#endif
 
 _Static_assert(LINUX64_ABI_VERSION == 8, "review LINUX64 call protocol");
 _Static_assert((int)LINUX64_CALL_DISK_RW == RX_DISK_RW &&
@@ -83,6 +92,29 @@ int rx_io_gate(unsigned int op, void *request)
 {
     if (!ctx.parent || !ctx.wire || !request) return -1;
     switch (op) {
+#if RX_HAS_CHANNEL
+    case LINUX64_CALL_CHAN: {
+        struct linux64_chan_req *q = request;
+        struct rx_io *io = ctx.wire;
+        int data = q->op == RX_CHAN_READ || q->op == RX_CHAN_WRITE;
+        if (ctx.phase != RX_REQUEST_CHANNEL || q->chan != RX_CHAN_SLOT ||
+            q->op > RX_CHAN_STATE || q->len > RX_IO_BYTES ||
+            (data ? (!q->buf || !q->len) : (q->buf || q->len))) return -1;
+        if (q->op == RX_CHAN_WRITE)
+            for (unsigned i=0; i<q->len; ++i)
+                io->data[i] = ((unsigned char *)q->buf)[i];
+        io->att.available = io->att.room = 0;
+        q->result = issue(op,((uint64_t)q->chan<<32)|q->op,q->len);
+        if (q->op == RX_CHAN_STATE) {
+            q->in = io->att.available;
+            q->out = io->att.room;
+        } else if (q->result > (long)q->len) return -1;
+        if (q->op == RX_CHAN_READ && q->result > 0)
+            for (long i=0; i<q->result; ++i)
+                ((unsigned char *)q->buf)[i] = io->data[i];
+        return 0;
+    }
+#endif
     case LINUX64_CALL_DISK_SIZE: {
         long size = issue(op,0,0);
         if (size <= 0) return -1;
@@ -232,6 +264,9 @@ static int disk_probe(struct rx_context *active)
 
 #if RX_HAS_IO
 #include "device_test.h"
+#if RX_HAS_CHANNEL
+#include "att_client.h"
+#endif
 
 static int peer_packet(struct rx_frame *packet)
 {
@@ -257,6 +292,14 @@ int rx_io_job(struct rx_context *active)
     int rc;
     if (active->phase == RX_REQUEST_DEVICES) rc = device_probe();
     else if (active->phase == RX_REQUEST_FRAME) rc = peer_packet(&active->wire->frame);
+#if RX_HAS_CHANNEL
+    else if (active->phase == RX_REQUEST_CHANNEL) {
+        /* An invalid peripheral reply must not abort the PE transaction.
+         * A completed call permits the owner to close and open a new link. */
+        active->wire->att.protocol_error = rx_att_client(&active->wire->att);
+        rc = 0;
+    }
+#endif
     else rc = disk_probe(active);
     if (activate(LINUX64_ABI_VERSION,0)) return 62;
 #else
@@ -269,7 +312,8 @@ int rx_io_step(struct rx_boot_record *r, struct rx_io *io)
 {
     if (!r || !io || !r->session) return 57;
     if (r->request != RX_REQUEST_GPT && r->request != RX_REQUEST_CHECK_DISK &&
-        !(RX_HAS_IO && (r->request == RX_REQUEST_DEVICES || r->request == RX_REQUEST_FRAME))) return 57;
+        !(RX_HAS_IO && (r->request == RX_REQUEST_DEVICES || r->request == RX_REQUEST_FRAME)) &&
+        !(RX_HAS_CHANNEL && r->request == RX_REQUEST_CHANNEL)) return 57;
     if (ctx.child) {
         if (io != ctx.wire || r != ctx.record || r->request != ctx.phase ||
             r->session != ctx.session || io->state != RX_IO_REPLY) return 58;

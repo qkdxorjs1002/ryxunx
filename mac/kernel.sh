@@ -21,7 +21,6 @@ fi
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 export XNU_SRC=${XNU_SRC:-$OUT/xnu}
-bash tools/fetch.sh --xnu
 work=$(mktemp -d "$OUT/kernel.XXXXXX")
 echo "Build tree $work"
 checkout() {
@@ -30,10 +29,30 @@ checkout() {
     git -C "$work/$1" checkout -q --detach "$2"
     [[ $(git -C "$work/$1" rev-parse HEAD) == "$2" ]]
 }
-checkout AvailabilityVersions 149b1777f3e8c2133042d8e188f72e3adf6a7110
-checkout libdispatch 2361ffb78a76f7ee488cd052eb0bc5c767118bf9
-mkdir "$work/src"
-git -C "$XNU_SRC" archive "$XNU_COMMIT" | tar -xf - -C "$work/src"
+if [[ -n ${RX_APPLE_INPUTS:-} ]]; then
+    # Accept only the three pinned public source archives. No discovery
+    # of other files in the input folder, and no fallback to another tag.
+    bash tools/fetch.sh
+    unpack_release() {
+        local archive=$RX_APPLE_INPUTS/$1.tar.gz dst=$work/$2 hash=$3
+        [[ -f $archive && ! -L $archive ]]
+        [[ $(shasum -a 256 <"$archive" | awk '{print $1}') == "$hash" ]] ||
+            { echo "Unexpected archive for $1" >&2; exit 2; }
+        mkdir "$dst"
+        tar -xf "$archive" -C "$dst" --strip-components=1
+    }
+    # Source tags xnu-12377.121.6, AvailabilityVersions-157.2, libdispatch-1542.100.32.
+    unpack_release "$XNU_TAG" src 577f4a220304296332e28c802779e7b5e6a27a46812315aacf61c0269a03e12a
+    unpack_release AvailabilityVersions AvailabilityVersions e903feb1c82e5ba24db19d43ecd75591d73eaa22855148b18a239749dceef156
+    unpack_release libdispatch libdispatch ec62694a01efffb87cce7e66ee448a0f005b1a133eacb4237243bb0d25d4f429
+    echo 'Verified three local release archives'
+else
+    bash tools/fetch.sh --xnu
+    checkout AvailabilityVersions 149b1777f3e8c2133042d8e188f72e3adf6a7110
+    checkout libdispatch 701f4d1a24ae9c6863901bbbb22624b7d1b87321
+    mkdir "$work/src"
+    git -C "$XNU_SRC" archive "$XNU_COMMIT" | tar -xf - -C "$work/src"
+fi
 # A matching development header tree, if supplied, always takes precedence.
 for relative in CoreEntitlements/V2 CodeSignature; do
     if [[ -n ${XNU_EXTRA_HEADERS:-} && -d $XNU_EXTRA_HEADERS/$relative ]]; then
@@ -84,8 +103,14 @@ if [[ $RX_DISKLESS_PROVIDER == 1 ]]; then
     python3 mac/open_provider.py "$work/src" "$work/mbedtls"
 fi
 cd "$work"
-source_sdk=$(cd "$(xcrun --sdk macosx --show-sdk-path)" && pwd -P)
-version=$(xcrun --sdk macosx --show-sdk-version)
+if [[ -n ${RX_SDKROOT:-} ]]; then
+    source_sdk=$(cd "$RX_SDKROOT" && pwd -P)
+    version=$(/usr/bin/plutil -extract Version raw -o - "$source_sdk/SDKSettings.plist")
+    [[ $version =~ ^26[.][0-9]+([.][0-9]+)?$ && -d $source_sdk/System/Library/Frameworks/Kernel.framework ]]
+else
+    source_sdk=$(cd "$(xcrun --sdk macosx --show-sdk-path)" && pwd -P)
+    version=$(xcrun --sdk macosx --show-sdk-version)
+fi
 [[ $version == 26.* ]] || { echo "Expected SDK 26.x, found $version" >&2; exit 1; }
 sdk=$work/MacOSX$version.sdk
 platform=$(xcrun --sdk macosx --show-sdk-platform-path)
@@ -125,10 +150,10 @@ if [[ -n ${KDKROOT:-} ]]; then
     # The command-line INCFLAGS_* override make's defaults. Also restore
     # the matching KDK paths from Apple's MakeInc.def when they exist.
     framework="$KDKROOT/System/Library/Frameworks/Kernel.framework"
-    for dir in "$framework/PrivateHeaders" "$KDKROOT/System/Library/KernelSupport"; do
+    for dir in "$framework/PrivateHeaders" "$framework/Versions/A/PrivateHeaders" "$KDKROOT/System/Library/KernelSupport"; do
         if [[ -d $dir ]]; then sdkflags="$sdkflags -I$dir"; fi
     done
-    for dir in "$framework/Headers/platform" "$framework/PrivateHeaders/platform"; do
+    for dir in "$framework/Headers/platform" "$framework/PrivateHeaders/platform" "$framework/Versions/A/PrivateHeaders/platform"; do
         if [[ -d $dir ]]; then platformflags="$platformflags -I$dir"; fi
     done
 fi
@@ -142,13 +167,13 @@ lipo "$kernel" -verify_arch x86_64
 xcrun nm -j "$kernel" >"$work/symbols"
 for sym in _rx_fki_cpu_init _rx_fki_clock_init _rx_fki_console_write _rx_fki_io_activate _rx_fki_battery_publish \
            _rx_fki_memory_init _pmap_free_pages _pmap_valid_page _pmap_next_page _pmap_next_page_hi _pmap_next_page_large \
-           _rx_fki_cpu_geometry _rx_fki_bind_cpu _scdatas _cpu_data_ptr _cpu_number; do
+        _rx_fki_cpu_geometry _rx_fki_bind_cpu _scdatas _cpu_data_ptr _cpu_number _rx_fki_chan_dispatch; do
     grep -Fqx "$sym" "$work/symbols" || { echo "Missing XNU entry $sym" >&2; exit 1; }
 done
 while read -r sym; do
     grep -Fqx "$sym" "$work/symbols" || { echo "Missing XNU service $sym" >&2; exit 1; }
 done <"$repo/xnu/hosted-io.exports"
-echo '::notice title=Intel XNU services::Verified CPU, clock, console and seven driver calls'
+echo '::notice title=Intel XNU services::Verified CPU, clock, console, channel notifications and twelve driver calls'
 if [[ $RX_DISKLESS_PROVIDER == 1 ]]; then
     grep -Fqx _rx_provider_ready "$work/symbols"
     grep -Fqx _rx_q35_discover "$work/symbols"

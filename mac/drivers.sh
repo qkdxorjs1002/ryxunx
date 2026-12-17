@@ -9,14 +9,34 @@ cd "$(dirname "$0")/.."
 : "${OUT:=$PWD/build}"
 export XNU_SRC=${XNU_SRC:-$OUT/xnu}
 mkdir -p "$OUT"
-bash tools/fetch.sh --xnu
-sdk=$(xcrun --sdk macosx --show-sdk-path)
-version=$(xcrun --sdk macosx --show-sdk-version)
+if [[ -n ${RX_APPLE_INPUTS:-} ]]; then
+    source sources.env
+    bash tools/fetch.sh
+    archive=$RX_APPLE_INPUTS/$XNU_TAG.tar.gz
+    [[ -f $archive && ! -L $archive &&
+       $(shasum -a 256 <"$archive" | awk '{print $1}') == 577f4a220304296332e28c802779e7b5e6a27a46812315aacf61c0269a03e12a ]]
+    XNU_SRC=$(mktemp -d "$OUT/headers.XXXXXX")
+    tar -xf "$archive" -C "$XNU_SRC" --strip-components=1 \
+        "xnu-$XNU_COMMIT/bsd/net/kpi_interface.h" "xnu-$XNU_COMMIT/bsd/sys/kpi_mbuf.h" \
+        "xnu-$XNU_COMMIT/bsd/sys/select.h" "xnu-$XNU_COMMIT/bsd/sys/event.h" \
+        "xnu-$XNU_COMMIT/bsd/sys/event_private.h" "xnu-$XNU_COMMIT/osfmk/kern/waitq.h"
+else
+    bash tools/fetch.sh --xnu
+fi
+if [[ -n ${RX_SDKROOT:-} ]]; then
+    sdk=$(cd "$RX_SDKROOT" && pwd -P)
+    version=$(/usr/bin/plutil -extract Version raw -o - "$sdk/SDKSettings.plist")
+else
+    sdk=$(xcrun --sdk macosx --show-sdk-path)
+    version=$(xcrun --sdk macosx --show-sdk-version)
+fi
 [[ $version == 26.* ]] || { echo 'Requires the macOS 26 SDK' >&2; exit 2; }
 kernel=$sdk/System/Library/Frameworks/Kernel.framework/Headers
 test -r "$kernel/IOKit/IOService.h" || { echo 'Missing Kernel.framework headers' >&2; exit 1; }
 work=$(mktemp -d "$OUT/iokit.XXXXXX")
 mkdir -p "$work/include/IOKit" "$work/families/IOKit" "$work/objects" "$work/ethernet/"{net,sys}
+mkdir -p "$work/include/linux64"
+cp upstream/xnu-patches/include/linux64_abi.h "$work/include/linux64/"
 fetch_family() (
     name=$1
     revision=$2
@@ -33,6 +53,11 @@ fetch_family IOHIDFamily e31e90a24c27ad6cbe981650d12a1a4124065b03 "$work/hid"
 ln -s "$(cd "$work/hid/IOHIDFamily" && pwd)" "$work/families/IOKit/hid"
 cp "$XNU_SRC/bsd/net/kpi_interface.h" "$work/ethernet/net/"
 cp "$XNU_SRC/bsd/sys/kpi_mbuf.h" "$work/ethernet/sys/"
+# XnuChan embeds two selinfo records. Use the exact kernel's published
+# internal declarations including the wait queue and notification list.
+mkdir -p "$work/channel/"{sys,kern}
+cp "$XNU_SRC"/bsd/sys/{select,event,event_private}.h "$work/channel/sys/"
+cp "$XNU_SRC/osfmk/kern/waitq.h" "$work/channel/kern/"
 ln -s "$sdk/usr/include/TargetConditionals.h" "$work/include/TargetConditionals.h"
 resource=$(xcrun --sdk macosx clang -print-resource-dir)
 flags=(-arch x86_64 -isysroot "$sdk" -mmacosx-version-min=26.0
@@ -48,6 +73,8 @@ build() (
     obj=$work/objects/$name.o
     if [[ $name == XnuEthernet ]]; then
         flags+=(-DKERNEL_PRIVATE=1 -I"$work/ethernet")
+    elif [[ $name == XnuChan ]]; then
+        flags+=(-DKERNEL_PRIVATE=1 -DPRIVATE=1 -I"$work/channel")
     fi
     src="upstream/kexts/$name/$name.cpp"
     if [[ $name == RyxunxPower ]]; then
@@ -67,12 +94,13 @@ build() (
 )
 # Report all independent compiler diagnostics in a single runner invocation.
 rc=0
-for driver in XnuDisk XnuInput XnuEthernet RyxunxPower; do
+for driver in XnuDisk XnuInput XnuEthernet RyxunxPower XnuChan; do
     case $driver in
         XnuDisk) calls=(_linux64_disk_size _linux64_disk_rw _linux64_disk_sync) ;;
         XnuInput) calls=(_linux64_input_read) ;;
         XnuEthernet) calls=(_linux64_net_send _linux64_net_recv) ;;
         RyxunxPower) calls=(_ryxunx_power_read) ;;
+        XnuChan) calls=(_linux64_chan_open _linux64_chan_close _linux64_chan_read _linux64_chan_write _linux64_chan_state) ;;
     esac
     set +e
     build "$driver" "${calls[@]}" >"$work/$driver.log" 2>&1

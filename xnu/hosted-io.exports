@@ -4,4 +4,9 @@ _linux64_disk_sync
 _linux64_input_read
 _linux64_net_recv
 _linux64_net_send
+_linux64_chan_open
+_linux64_chan_close
+_linux64_chan_read
+_linux64_chan_write
+_linux64_chan_state
 _ryxunx_power_read

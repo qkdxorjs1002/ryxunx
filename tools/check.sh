@@ -26,6 +26,9 @@ cc -std=gnu11 -Wall -Wextra -Werror -O2 xnu/clock_test.c -o "$OUT/clock-test"
 cc -std=gnu11 -Wall -Wextra -Werror -O2 -Iupstream/xnu-patches/include \
     xnu/io_abi_test.c -o "$OUT/io-abi-test"
 "$OUT/io-abi-test"
+cc -std=gnu11 -Wall -Wextra -Werror -O2 -Ilinux -Iupstream/xnu-patches/include \
+    xnu/pe/att_test.c -o "$OUT/att-test"
+"$OUT/att-test"
 cc -std=gnu11 -Wall -Wextra -Werror -O2 -pthread -Ilinux xnu/power_test.c -o "$OUT/power-test"
 "$OUT/power-test"
 cc -std=gnu11 -Wall -Wextra -Werror -O2 xnu/xsave_test.c -o "$OUT/xsave-test"

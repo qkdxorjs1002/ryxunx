@@ -57,6 +57,49 @@ class KDKTests(unittest.TestCase):
         self.assertEqual(kdk.choose(None, self.tmp), (preferred, "25F71"))
         self.assertEqual(kdk.choose(self.kit, self.tmp), (self.kit, "25F100"))
 
+    def test_25f71_development_banner_and_split_headers(self):
+        self.reference.write_bytes(self.data.replace(b"xnu-",b"xnu_development-"))
+        self.assertEqual(kdk.kit_kernel(self.kit),self.reference)
+        kdk.development_kernel(self.reference)
+        self.reference.write_bytes(self.reference.read_bytes().replace(b"121.6",b"121.60"))
+        with self.assertRaises(ValueError):
+            kdk.kit_kernel(self.kit)
+        with self.assertRaises(ValueError):
+            kdk.development_kernel(self.reference)
+        lib=self.kit/"System/Library"
+        private=lib/"Frameworks/Kernel.framework/Versions/A/PrivateHeaders/platform"
+        for path in ("CoreEntitlements/V2/API.h","TrustCache/API.h","CodeSignature/Entitlements.h"):
+            (private/path).parent.mkdir(parents=True)
+            (private/path).write_text("header")
+        found=kdk.headers(self.kit)
+        self.assertEqual(found,{"TrustCache":private/"TrustCache","CodeSignature":private/"CodeSignature"})
+        support=lib/"KernelSupport/CoreEntitlements/V2"
+        support.mkdir(parents=True)
+        (support/"Kernel.h").write_text("implementation")
+        self.assertEqual(kdk.headers(self.kit)["CoreEntitlements/V2"],private/"CoreEntitlements/V2")
+
+    def test_explicit_sdk_cross_target(self):
+        sdk=self.tmp/"SDK"
+        framework=sdk/"System/Library/Frameworks/Kernel.framework"
+        framework.mkdir(parents=True)
+        def compiler(argv,**kwargs):
+            self.assertEqual(argv[argv.index("-arch")+1],"x86_64")
+            self.assertEqual(argv[argv.index("-isysroot")+1],str(sdk))
+            Path(argv[argv.index("-o")+1]).write_bytes(macho(kind=1))
+        with patch.dict(kdk.os.environ,{"RX_SDKROOT":str(sdk)}), \
+                patch.object(kdk.subprocess,"run",side_effect=compiler) as cc:
+            for value in (27,"27.0","26.","26.5-old",""):
+                (sdk/"SDKSettings.plist").write_bytes(plistlib.dumps({"Version":value}))
+                with self.subTest(value=value),self.assertRaises(ValueError):
+                    kdk.check_compiler()
+            cc.assert_not_called()
+            (sdk/"SDKSettings.plist").write_bytes(plistlib.dumps({"Version":"26.5"}))
+            kdk.check_compiler()
+            framework.rmdir()
+            with self.assertRaises(ValueError):
+                kdk.check_compiler()
+            cc.assert_called_once()
+
     def test_check_host_does_not_probe_boot_volume(self):
         args = argparse.Namespace(action="check-host", kdk=self.kit, headers=None,
                                   volume=self.tmp/"no-target-volume", kernel=None)

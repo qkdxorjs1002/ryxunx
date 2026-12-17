@@ -15,4 +15,10 @@ long linux64_disk_sync(void);
 long linux64_net_send(const void *, unsigned long);
 long linux64_net_recv(void *, unsigned long);
 long linux64_input_read(void *, unsigned long);
+typedef void (*linux64_chan_handler_t)(void *);
+int linux64_chan_open(unsigned int, linux64_chan_handler_t, void *);
+void linux64_chan_close(unsigned int);
+long linux64_chan_read(unsigned int, void *, unsigned long);
+long linux64_chan_write(unsigned int, const void *, unsigned long);
+unsigned int linux64_chan_state(unsigned int, unsigned long *, unsigned long *);
 #endif

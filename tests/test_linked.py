@@ -165,7 +165,9 @@ class DevelopmentBoot(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "XNU I/O entry"):
                 linked.header(self.path,digest(image))
         declared = (Path(__file__).resolve().parents[1]/"xnu/hosted-io.exports").read_text()
-        self.assertEqual(set(linked.SERVICES[1:]+linked.BATTERY[1:]),set(declared.splitlines()))
+        public = linked.SERVICES[1:]+linked.BATTERY[1:]+linked.CHANNEL[:-1]
+        self.assertEqual(set(public),set(declared.splitlines()))
+        self.assertEqual(len(public),len(declared.splitlines()))
         entries["rx_fki_battery_publish"] = TEXT+P+424
         image = kernel(**entries)
         self.path.write_bytes(image)
@@ -175,6 +177,27 @@ class DevelopmentBoot(unittest.TestCase):
         image = kernel(**entries)
         self.path.write_bytes(image)
         self.assertIn("RX_HAS_BATTERY 1",linked.header(self.path,digest(image)))
+
+    def test_xnuchan_requires_complete_distinct_entries(self):
+        entries = {name[1:]:TEXT+P+128+8*i
+                   for i,name in enumerate(linked.MACHINE+linked.SERVICES)}
+        entries["rx_fki_console_write"] = TEXT+P+400
+        def render(table):
+            image = kernel(**table)
+            self.path.write_bytes(image)
+            return linked.header(self.path,digest(image))
+        self.assertIn("RX_HAS_CHANNEL 0",render(entries))
+        entries.update({name[1:]:TEXT+P+272+8*i for i,name in enumerate(linked.CHANNEL)})
+        self.assertIn("RX_HAS_CHANNEL 1",render(entries))
+        for name in linked.CHANNEL:
+            broken = entries.copy()
+            del broken[name[1:]]
+            with self.assertRaisesRegex(ValueError,"XnuChan"):
+                render(broken)
+        for address in (CONST, entries["linux64_chan_open"], entries["rx_fki_console_write"]):
+            entries["rx_fki_chan_dispatch"]=address
+            with self.assertRaisesRegex(ValueError,"XnuChan"):
+                render(entries)
 
     def test_hosted_pmap_requires_full_measured_group(self):
         entries = {name[1:]:TEXT+P+112+8*i for i,name in enumerate(

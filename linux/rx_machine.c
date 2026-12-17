@@ -20,6 +20,7 @@
 #include <linux/random.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
+#include <linux/uaccess.h>
 #include <linux/vmalloc.h>
 #include <linux/workqueue.h>
 #include <crypto/sha2.h>
@@ -770,6 +771,9 @@ static void battery_poll(struct work_struct *work)
 #if RX_HAS_IO
 #include "rx_devices.h"
 #include "rx_frame_host.h"
+#if RX_HAS_CHANNEL
+#include "rx_channel_host.h"
+#endif
 #endif
 #if RX_HAS_CONSOLE
 /* The upstream viewer consumes an immutable XRGB image followed by
@@ -1014,6 +1018,16 @@ static int __init rx_machine_init(void)
 			fki_power_unbind(&power_ops);
 		}
 	}
+#if RX_HAS_CHANNEL
+	if (!rc) {
+		rc = misc_register(&att_dev);
+		if (rc) {
+			misc_deregister(&device_sample_dev);
+			misc_deregister(&console_dev);
+			fki_power_unbind(&power_ops);
+		}
+	}
+#endif
 #endif
 	if (rc) {
 		release_world(w);
@@ -1029,6 +1043,9 @@ static int __init rx_machine_init(void)
 static void __exit rx_machine_exit(void)
 {
 	cancel_delayed_work_sync(&pack_work);
+#if RX_HAS_CHANNEL
+	misc_deregister(&att_dev);
+#endif
 #if RX_HAS_IO
 	misc_deregister(&device_sample_dev);
 #endif

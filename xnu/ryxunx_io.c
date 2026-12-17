@@ -122,3 +122,96 @@ linux64_input_read(void *buffer, unsigned long length)
     long result = buffer_call(LINUX64_CALL_INPUT_READ, buffer, length);
     return result > 0 && (unsigned long)result % record ? -RX_IO_EIO : result;
 }
+
+/* The x86 PE serializes I/O, event delivery and close on its boot CPU.
+ * Neither a handler nor its argument crosses into the Linux mailbox.
+ * Callbacks run on the resumed guest stack, never in a Linux interrupt. */
+_Static_assert(LINUX64_CHANNELS == 2 && sizeof(struct linux64_chan_req) == 48,
+               "review XnuChan API");
+static linux64_chan_handler_t rx_chan_handler;
+static void *rx_chan_context;
+
+static long
+rx_chan_request(struct linux64_chan_req *q)
+{
+    if (!rx_io_active) return -RX_IO_ENXIO;
+    if (q->chan >= LINUX64_CHANNELS) return -RX_IO_EINVAL;
+    if (!q->chan) return -16; /* channel zero belongs to the console */
+    q->result = -RX_IO_EIO;
+    if (RX_INVOKE(LINUX64_CALL_CHAN,q)) return -RX_IO_EIO;
+    return (long)q->result;
+}
+
+int
+linux64_chan_open(unsigned int channel, linux64_chan_handler_t handler, void *arg)
+{
+    if (channel >= LINUX64_CHANNELS || !handler) return -RX_IO_EINVAL;
+    if (rx_chan_handler || !channel) return -16; /* EBUSY */
+    struct linux64_chan_req q = {.chan=channel, .op=LINUX64_CHAN_OP_OPEN};
+    long rc = rx_chan_request(&q);
+    if (rc > 0 || rc < -4095) return -RX_IO_EIO;
+    if (rc == 0) {
+        rx_chan_context = arg;
+        rx_chan_handler = handler;
+    }
+    return (int)rc;
+}
+
+void
+linux64_chan_close(unsigned int channel)
+{
+    if (!rx_io_active || channel != 1 || !rx_chan_handler) return;
+    struct linux64_chan_req q = {.chan=channel, .op=LINUX64_CHAN_OP_CLOSE};
+    rx_chan_handler = 0;
+    rx_chan_context = 0;
+    (void)rx_chan_request(&q);
+}
+
+__attribute__((used,noinline)) static unsigned int
+rx_fki_chan_dispatch(unsigned int events)
+{
+    if (!rx_io_active || !rx_chan_handler || !(events & LINUX64_EVENT_CHAN(1))) return 0;
+    rx_chan_handler(rx_chan_context);
+    return LINUX64_EVENT_CHAN(1);
+}
+
+static long
+rx_channel_bytes(unsigned int channel, unsigned int op, void *data, unsigned long size)
+{
+    if (!rx_chan_handler || channel != 1) return -RX_IO_ENXIO;
+    if (!size) return 0;
+    if (!data || (uintptr_t)data > ~(uintptr_t)0 - size) return -RX_IO_EINVAL;
+    /* The byte stream permits partial transfers. Do not block the PE if
+     * the device closes or if this request is larger than the window. */
+    unsigned long length = size > RX_IO_LIMIT ? RX_IO_LIMIT : size;
+    struct linux64_chan_req q = {.chan=channel, .op=op, .buf=data, .len=length};
+    long rc = rx_chan_request(&q);
+    return rc > (long)length || rc < -4095 ? -RX_IO_EIO : rc;
+}
+
+long
+linux64_chan_read(unsigned int channel, void *data, unsigned long size)
+{
+    return rx_channel_bytes(channel,LINUX64_CHAN_OP_READ,data,size);
+}
+
+long
+linux64_chan_write(unsigned int channel, const void *data, unsigned long size)
+{
+    return rx_channel_bytes(channel,LINUX64_CHAN_OP_WRITE,(void *)(uintptr_t)data,size);
+}
+
+unsigned int
+linux64_chan_state(unsigned int channel, unsigned long *in, unsigned long *out)
+{
+    if (!in || !out) return 0;
+    *in = *out = 0;
+    if (!rx_chan_handler || channel != 1) return 0;
+    struct linux64_chan_req q = {.chan=channel, .op=LINUX64_CHAN_OP_STATE};
+    long rc = rx_chan_request(&q);
+    if (rc < 0 || (rc & ~(long)(LINUX64_CHAN_OPEN | LINUX64_CHAN_HUP)) ||
+        ((rc & LINUX64_CHAN_HUP) && q.out)) return 0;
+    *in = q.in;
+    *out = q.out;
+    return (unsigned int)rc;
+}

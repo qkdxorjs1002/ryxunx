@@ -65,13 +65,24 @@ def check_volume(volume, build):
 
 def check_compiler():
     """Read the target object without running Intel code on the host."""
-    version = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-version"],
-                                      text=True).strip()
+    supplied = os.environ.get("RX_SDKROOT")
+    target_flags = []
+    if supplied:
+        sdk = Path(supplied).expanduser().resolve()
+        meta = plistlib.loads(read(sdk/"SDKSettings.plist", 2 << 20))
+        version = meta.get("Version", "")
+        check(isinstance(version, str) and re.fullmatch(r"26\.[0-9]+(\.[0-9]+)?", version) and
+              (sdk/"System/Library/Frameworks/Kernel.framework").is_dir(),
+              "Expected an original macOS 26.x SDK including kernel headers")
+        target_flags = ["-isysroot", str(sdk)]
+    else:
+        version = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-version"],
+                                          text=True).strip()
     check(version.startswith("26."), f"Select macOS SDK 26.x with DEVELOPER_DIR (found {version})")
     source = b"#ifndef __x86_64__\n#error Intel target required\n#endif\nint rx_probe(void){return 0;}\n"
     with tempfile.TemporaryDirectory(prefix="ryxunx-arch-") as temp:
         obj = Path(temp)/"target.o"
-        subprocess.run(["xcrun", "--sdk", "macosx", "clang", "-arch", "x86_64", "-ffreestanding",
+        subprocess.run(["xcrun", "--sdk", "macosx", "clang", "-arch", "x86_64", *target_flags, "-ffreestanding",
                         "-Werror", "-x", "c", "-c", "-", "-o", str(obj)], input=source, check=True)
         data = intel_slice(read(obj, 1 << 20))
         check(struct.unpack_from("<I", data, 12)[0] == 1, "Expected Intel MH_OBJECT")
@@ -108,7 +119,7 @@ def kit_kernel(kit):
             data = intel_slice(read(path, 384 << 20))
             ident = KERNEL_VERSION.search(data)
             check(ident and ident[1].decode() == DARWIN, "Unexpected Darwin version")
-            check(re.search(rb"xnu-" + re.escape(TAG.encode()) + rb"(?:~|/|-)", ident[0]),
+            check(re.search(rb"xnu(?:_development)?-" + re.escape(TAG.encode()) + rb"(?:~|/|-)", ident[0]),
                   "KDK kernel source revision does not match the public tag")
             return path
         except ValueError as problem:
@@ -120,6 +131,7 @@ def headers(kit, supplied=None):
     framework = kit/"System/Library/Frameworks/Kernel.framework"
     candidates = ([Path(supplied).resolve()] if supplied else []) + [
         framework/"PrivateHeaders", framework/"Versions/A/PrivateHeaders",
+        framework/"PrivateHeaders/platform", framework/"Versions/A/PrivateHeaders/platform",
         framework/"Headers", kit/"usr/local/include/kernel", kit/"usr/local/include",
         kit/"System/Library/KernelSupport"]
     groups = {"TrustCache": ("API.h",),
@@ -131,6 +143,12 @@ def headers(kit, supplied=None):
             if all((directory/group/f).is_file() for f in files):
                 result[group] = directory/group
                 break
+    # KDK 25F71 splits V2 between the SDK payload (API) and KernelSupport.
+    if "CoreEntitlements/V2" not in result:
+        api = framework/"Versions/A/PrivateHeaders/platform/CoreEntitlements/V2"
+        impl = kit/"System/Library/KernelSupport/CoreEntitlements/V2"
+        if (api/"API.h").is_file() and (impl/"Kernel.h").is_file():
+            result["CoreEntitlements/V2"] = api
     return result
 
 
@@ -188,7 +206,7 @@ def development_kernel(kernel):
     check(struct.unpack_from("<I", data, 12)[0] == 2 and version and
           version[1].decode() == DARWIN and version[2] == b"DEVELOPMENT",
           "Expected a compatible Intel DEVELOPMENT kernel")
-    revision = re.search(rb"xnu-([0-9.]+)(?:~|/|-)", version[0])
+    revision = re.search(rb"xnu(?:_development)?-([0-9.]+)(?:~|/|-)", version[0])
     check(not revision or revision[1].decode() == TAG,
           "Intel development kernel names a different XNU tag")
 
@@ -228,6 +246,8 @@ def run(args):
         return 0
     check(not issues, "\n".join(issues))
     if args.action == "collection":
+        check(volume != kit and kit not in volume.parents,
+              "The KDK is not a complete target system volume")
         check("TrustCache" in includes or args.kernel,
               "Use --headers for matching TrustCache or --kernel for your verified build")
     check(not args.kernel or args.action == "collection", "Use --kernel only with collection")
@@ -251,6 +271,8 @@ def run(args):
         for name in ("CodeSignature", "CoreEntitlements/V2"):
             if name in includes:
                 shutil.copytree(includes[name], extra/name)
+                if name == "CoreEntitlements/V2" and not (extra/name/"Kernel.h").is_file():
+                    shutil.copyfile(kit/"System/Library/KernelSupport"/name/"Kernel.h", extra/name/"Kernel.h")
         if extra.exists():
             env["XNU_EXTRA_HEADERS"] = str(extra)
         subprocess.run(["/bin/bash", "mac/kernel.sh"], cwd=ROOT, env=env, check=True)

@@ -121,6 +121,81 @@ static void network(unsigned op, unsigned size, long result)
     }
 }
 
+static unsigned int chan_up;
+static unsigned channel(unsigned cmd,const unsigned char *input,unsigned length,int disconnect)
+{
+    memset(&wire,0,sizeof(wire));
+    memset(&r,0,sizeof(r));
+    r.request=RX_REQUEST_CHANNEL;
+    r.session=231;
+    wire.att.command=cmd;
+    if (cmd==RX_ATT_RECEIVE) wire.att.events=RX_CHAN_EVENT;
+    unsigned seq=0;
+    for (;;) {
+        assert(!rx_io_step(&r,&wire));
+        if (wire.state==RX_IO_COMPLETE) break;
+        assert(rx_stream_request(&wire,r.session,++seq) && seq<=3);
+        assert(!rx_read_request(&wire,r.session,seq,bytes));
+        assert(!rx_device_request(&wire,r.session,seq));
+        unsigned int op=(unsigned int)wire.offset;
+        assert(wire.att.command==cmd);
+        switch (op) {
+        case RX_CHAN_OPEN:
+            assert(!chan_up && cmd==RX_ATT_BEGIN && seq==1);
+            chan_up=1;
+            break;
+        case RX_CHAN_STATE:
+            assert(chan_up && cmd==RX_ATT_RECEIVE && seq==1);
+            wire.result=disconnect ? LINUX64_CHAN_HUP : LINUX64_CHAN_OPEN;
+            wire.att.available=length;
+            wire.att.room=disconnect ? 0 : 4096;
+            break;
+        case RX_CHAN_READ:
+            assert(chan_up && cmd==RX_ATT_RECEIVE && seq==2);
+            assert(input && length>0 && length==wire.length);
+            memcpy(wire.data,input,length);
+            wire.result=length;
+            length=0;
+            break;
+        case RX_CHAN_WRITE:
+            assert(chan_up && wire.length==9 && wire.data[0]==7 && !wire.data[1]);
+            if (cmd==RX_ATT_BEGIN) assert(seq==2 && wire.data[2]==0x10);
+            else assert(seq==3 && wire.data[2]==0x08 && wire.data[3]==42 && wire.data[5]==45);
+            wire.result=wire.length;
+            break;
+        case RX_CHAN_CLOSE:
+            assert(chan_up && cmd==RX_ATT_CLOSE && seq==1);
+            chan_up=0;
+            break;
+        default: assert(0);
+        }
+        wire.state=RX_IO_REPLY;
+        /* Changing the caller's session cannot resume the parked child. */
+        ++r.session;
+        assert(rx_io_step(&r,&wire)==58 && wire.state==RX_IO_REPLY);
+        --r.session;
+    }
+    assert(!rx_io_active && !length && seq && wire.sequence==seq);
+    return wire.att.protocol_error;
+}
+
+static void test_channel(void)
+{
+    const unsigned char response[]={8,0,0x11,6,42,0,45,0,15,24};
+    assert(!channel(RX_ATT_BEGIN,NULL,0,0));
+    assert(channel(RX_ATT_RECEIVE,(const unsigned char[]){24,0},2,0)==90);
+    assert(!channel(RX_ATT_CLOSE,NULL,0,0) && !rx_fki_chan_dispatch(RX_CHAN_EVENT));
+    assert(!channel(RX_ATT_BEGIN,NULL,0,0));
+    assert(!channel(RX_ATT_RECEIVE,response,1,0));
+    assert(wire.att.report.phase==1 && wire.att.report.notifications==1);
+    assert(!channel(RX_ATT_RECEIVE,response+1,sizeof(response)-1,0));
+    assert(wire.att.report.phase==2 && wire.att.report.notifications==2);
+    assert(channel(RX_ATT_RECEIVE,NULL,0,1)==87 && wire.att.report.disconnected);
+    assert(!channel(RX_ATT_CLOSE,NULL,0,0));
+    assert(!chan_up && !rx_chan_handler && !rx_chan_context);
+    puts("RX PASS PE stream yield, session mismatch, partial discovery and recovery");
+}
+
 int main(int argc,char **argv)
 {
     assert(argc==2);
@@ -146,6 +221,8 @@ int main(int argc,char **argv)
     network(RX_NET_RECV,1519,0);
     network(RX_DISK_SIZE,512,0);
     network(RX_NET_SEND,14,14);
+    test_channel();
+    assert(!transaction(RX_REQUEST_DEVICES,VALID));
     puts("RX PASS Darwin network transmit, receive, MTU, short, empty and invalid frames");
     assert(!close(file));
     puts("RX PASS native device ABI: ARP, input frames, sync, negative replies, repeated attach");

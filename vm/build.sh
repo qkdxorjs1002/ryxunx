@@ -38,6 +38,9 @@ if [[ -n ${XNU_IMAGE:-} ]]; then
         if grep -Fqx '#define RX_HAS_IO 1' "$OUT/modules/rx_linked.h"; then
             touch "$stage/io-enabled"
         fi
+        if grep -Fqx '#define RX_HAS_CHANNEL 1' "$OUT/modules/rx_linked.h"; then
+            touch "$stage/chan-enabled"
+        fi
         if grep -Fqx '#define RX_HAS_BATTERY 1' "$OUT/modules/rx_linked.h"; then
             touch "$stage/darwin-battery"
         fi
@@ -66,7 +69,7 @@ done
 for tool in iw hostapd wpa_supplicant wpa_cli btvirt btmgmt; do
     cp "$(command -v "$tool")" "$stage/bin/$tool"
 done
-cc -std=gnu11 -O2 -Wall -Wextra -Werror -isystem "$ROOT/usr/include" \
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -Ilinux -isystem "$ROOT/usr/include" \
     vm/gatt.c -L"$ROOT/usr/lib/x86_64-linux-gnu" -lbluetooth -o "$stage/gatt"
 # Resolve only freshly built programs and trusted distribution binaries.
 ldd "$stage/ryxunx-vt" "$stage/opt/iproute2/ip" "$stage/gatt" "$stage/bin/"{iw,hostapd,wpa_supplicant,wpa_cli,btvirt,btmgmt} |

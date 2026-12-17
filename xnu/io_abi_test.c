@@ -10,11 +10,31 @@
 static int fault;
 static unsigned char bytes[12288];
 static unsigned reads;
+static unsigned notifications;
+
+static void event(void *p)
+{
+    assert(p == &notifications);
+    ++notifications;
+}
 
 int rx_io_native_test(unsigned int op, void *request)
 {
     if (fault == 1) return -1;
     switch (op) {
+    case LINUX64_CALL_CHAN: {
+        struct linux64_chan_req *q = request;
+        assert(q->chan == 1 && q->len <= RX_IO_LIMIT);
+        q->result = 0;
+        if (q->op == LINUX64_CHAN_OP_STATE) {
+            q->in = 13;
+            q->out = fault == 4 ? 0 : 512;
+            q->result = fault == 4 || fault == 5 ? LINUX64_CHAN_HUP : LINUX64_CHAN_OPEN;
+        } else if (q->op == LINUX64_CHAN_OP_READ || q->op == LINUX64_CHAN_OP_WRITE) {
+            q->result = fault == 4 ? -32 : (long)q->len + (fault == 2) - (fault == 3);
+        }
+        return 0;
+    }
     case LINUX64_CALL_DISK_SIZE:
         *(uint64_t *)request = sizeof(bytes);
         return 0;
@@ -68,14 +88,43 @@ int main(void)
     assert(linux64_net_send(buffer,13)==0 && linux64_net_send(buffer,1519)==0);
     assert(linux64_net_send(buffer,1514)==1514 && linux64_net_recv(buffer,60)==60);
     assert(linux64_input_read(buffer,19)==16);
+    unsigned long in=0, out=0;
+    assert(linux64_chan_open(0,event,&notifications)==-16);
+    assert(linux64_chan_open(1,NULL,&notifications)==-22);
+    assert(linux64_chan_open(2,event,&notifications)==-22);
+    assert(!linux64_chan_open(1,event,&notifications));
+    assert(linux64_chan_open(1,event,&notifications)==-16);
+    assert(!rx_fki_chan_dispatch(LINUX64_EVENT_CHAN(0)) && !notifications);
+    assert(rx_fki_chan_dispatch(LINUX64_EVENT_CHAN(1))==2 && notifications==1);
+    assert(linux64_chan_state(1,&in,&out)==LINUX64_CHAN_OPEN && in==13 && out==512);
+    assert(linux64_chan_write(1,buffer,sizeof(buffer))==RX_IO_LIMIT);
+    assert(linux64_chan_write(0,buffer,3)<0 && linux64_chan_read(1,NULL,2)<0);
+    assert(!rx_fki_io_activate(LINUX64_ABI_VERSION,0));
+    assert(!rx_fki_chan_dispatch(2) && linux64_chan_read(1,buffer,2)<0);
+    assert(!rx_fki_io_activate(LINUX64_ABI_VERSION,1));
     fault=1;
+    assert(linux64_chan_write(1,buffer,3)==-5);
     assert(!linux64_disk_size() && linux64_disk_rw(0,buffer,8,512)<0);
     fault=2;
+    assert(linux64_chan_read(1,buffer,3)==-5);
     assert(linux64_disk_rw(0,buffer,512,0)<0 && linux64_input_read(buffer,16)<0);
     assert(!linux64_net_recv(buffer,64));
     fault=3;
+    assert(linux64_chan_read(1,buffer,3)==2);
     assert(linux64_disk_rw(0,buffer,512,0)==511 && linux64_input_read(buffer,16)<0);
     assert(!linux64_net_send(buffer,1514));
+    fault=4;
+    assert(linux64_chan_state(1,&in,&out)==LINUX64_CHAN_HUP && in==13 && out==0);
+    assert(linux64_chan_write(1,buffer,3)==-32);
+    fault=5;
+    assert(!linux64_chan_state(1,&in,&out) && !in && !out);
+    linux64_chan_close(1);
+    assert(!rx_fki_chan_dispatch(2) && notifications==1);
+    assert(linux64_chan_read(1,buffer,3)<0);
+    fault=0;
+    assert(!linux64_chan_open(1,event,&notifications));
+    linux64_chan_close(1);
+    puts("RX PASS Darwin XnuChan channel isolation, events, partial I/O, hangup and reopen");
     assert(!rx_fki_io_activate(LINUX64_ABI_VERSION,0));
     assert(!linux64_disk_size() && !linux64_net_recv(buffer,60));
     puts("RX PASS native LINUX64 ABI storage, HID and Ethernet bounds and host errors");

@@ -177,6 +177,10 @@ if [[ ${RX_LINKED:-0} == 1 ]]; then
             grep -Fqx "RX PASS Darwin I/O tablet+keyboard xnu0-ARP wake=$epoch" "$log"
         done
     fi
+    if grep -Fqx '#define RX_HAS_CHANNEL 1' "$OUT/modules/rx_linked.h"; then
+        grep -Fqx 'RX PASS Darwin XnuChan malformed packet, exclusive open and early disconnect' "$log"
+        grep -Fqx 'RX PASS Darwin XnuChan BLE GATT reads=6 events=14 fragments=2 disconnects=2' "$log"
+    fi
     if grep -Fqx '#define RX_HAS_CONSOLE 1' "$OUT/modules/rx_linked.h"; then
         [[ $(grep -c '^RX PASS XNU console glyphs' "$log") == $((2+RX_IDLE)) ]]
         if [[ $RX_MIRROR == 1 ]]; then
