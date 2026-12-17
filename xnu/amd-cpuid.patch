@@ -85,7 +85,7 @@
  
  	/* Fold extensions into family/model */
  	if (info_p->cpuid_family == 0x0f || info_p->cpuid_family == 0x06) {
-@@ -957,7 +972,27 @@
+@@ -957,7 +972,29 @@
  	cpuid_set_generic_info(info_p);
  
  	/* verify we are running on a supported CPU */
@@ -105,23 +105,23 @@
 +		    features[ecx], topology[ecx], cores[ebx], &limits)) {
 +			panic("ryxunx: unsupported AMD topology");
 +		}
-+		/* Do not report an Intel family to user space. Firmware and
-+		 * ACPI enumerate active CPUs. These are CPUID address limits. */
++		/* initTopoParms uses the physical limits as APIC divisors.
++		 * Keep the enabled thread/core counts separate for scheduling. */
 +		info_p->cpuid_cpufamily = CPUFAMILY_UNKNOWN;
-+		info_p->cpuid_cores_per_package = limits.cores;
-+		info_p->cpuid_logical_per_package = limits.threads;
++		info_p->cpuid_cores_per_package = limits.core_slots;
++		info_p->cpuid_logical_per_package = limits.thread_slots;
++		info_p->core_count = limits.cores;
++		info_p->thread_count = limits.threads;
 +	} else if ((strncmp(CPUID_VID_INTEL, info_p->cpuid_vendor,
  	    min(strlen(CPUID_STRING_UNKNOWN) + 1,
  	    sizeof(info_p->cpuid_vendor)))) ||
  	    (cpuid_set_cpufamily(info_p) == CPUFAMILY_UNKNOWN)) {
-@@ -992,7 +1027,11 @@
+@@ -992,7 +1029,9 @@
  	/*
  	 * Not all VMMs emulate MSR_CORE_THREAD_COUNT (0x35).
  	 */
 -	if (0 != (info_p->cpuid_features & CPUID_FEATURE_VMM) &&
 +	if (rx_is_amd(info_p)) {
-+		info_p->core_count = info_p->cpuid_cores_per_package;
-+		info_p->thread_count = info_p->cpuid_logical_per_package;
 +		cpuid_set_cache_info(info_p);
 +	} else if (0 != (info_p->cpuid_features & CPUID_FEATURE_VMM) &&
  	    PE_parse_boot_argn("-nomsr35h", NULL, 0)) {

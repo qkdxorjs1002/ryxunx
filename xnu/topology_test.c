@@ -15,8 +15,20 @@ int main(void)
     const unsigned int top = 1u << 22;
     assert(rx_amd_topology(26, 0x8000001e, top, 23, 256, &t));
     assert(t.cores == 12 && t.threads == 24);
+    assert(t.thread_slots == 32 && t.core_slots == 16);
+    assert(rx_amd_topology(26, 0x8000001e, top, 0x5017, 256, &t));
+    assert(t.cores == 12 && t.threads == 24);
+    assert(t.thread_slots == 32 && t.core_slots == 16);
+    assert(t.core_slots / (32 / (t.thread_slots / t.core_slots)) == 1);
+    assert(rx_amd_topology(26, 0x8000001e, top, 0x501f, 256, &t));
+    assert(t.thread_slots == t.threads && t.core_slots == t.cores && t.cores == 16);
+    assert(rx_amd_topology(26, 0x8000001e, top, 3, 256, &t));
+    assert(t.thread_slots == 4 && t.core_slots == 2 && t.cores == 2);
     assert(rx_amd_topology(26, 0x8000001e, top, 0, 0, &t));
-    assert(t.cores == 1 && t.threads == 1);
+    assert(t.cores == 1 && t.threads == 1 && t.core_slots == 1 && t.thread_slots == 1);
+    assert(!rx_amd_topology(26, 0x8000001e, top, 0x4017, 256, &t));
+    assert(!rx_amd_topology(26, 0x8000001e, top, 0x5017, 512, &t));
+    assert(!rx_amd_topology(26, 0x8000001e, top, 0x5017, 256, NULL));
     assert(!rx_amd_topology(26, 0x8000001e, top, 22, 256, &t));
     assert(!rx_amd_topology(26, 0x8000001e, 0, 23, 256, &t));
     assert(!rx_amd_topology(26, 0x80000008, top, 23, 256, &t));
@@ -38,6 +50,7 @@ int main(void)
     __cpuid(0x80000008,eax,ebx,n,edx);
     __cpuid(0x8000001e,eax,smt,ecx,edx);
     if (!rx_amd_topology(family,highest,extfeat,n,smt,&t)) return 1;
-    printf("RX CPU %s family=%u addressable_cores=%u addressable_threads=%u\n",vendor,family,t.cores,t.threads);
+    printf("RX CPU %s family=%u cpuid_cores=%u cpuid_threads=%u core_slots=%u thread_slots=%u\n",
+           vendor, family, t.cores, t.threads, t.core_slots, t.thread_slots);
     return 0;
 }

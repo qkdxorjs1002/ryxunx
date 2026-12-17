@@ -15,10 +15,13 @@ rx_long_mode_sysenter(unsigned int vendor_b, unsigned int vendor_d,
 
 /* AMD family 1Ah. Read the actual topology instead of assigning an Intel
  * model number. The low byte of Fn8000_0008 ECX counts threads minus one,
- * Fn8000_001E EBX[15:8] is the SMT width minus one. */
+ * Fn8000_001E EBX[15:8] is the SMT width minus one. The APIC ID
+ * namespace can contain holes, e.g. 24 threads use a 5-bit ID. */
 struct rx_topology {
     unsigned int threads;
     unsigned int cores;
+    unsigned int thread_slots;
+    unsigned int core_slots;
 };
 static inline int
 rx_amd_topology(unsigned int family, unsigned int highest, unsigned int features,
@@ -28,10 +31,20 @@ rx_amd_topology(unsigned int family, unsigned int highest, unsigned int features
         return 0;
     unsigned int n = 1 + (ecx8 & 255);
     unsigned int smt = 1 + ((ebx1e >> 8) & 255);
+    unsigned int width = (ecx8 >> 12) & 15;
     if (!out || smt > 2 || n % smt)
+        return 0;
+    /* When ApicIdCoreIdSize is zero, derive the width from NC. */
+    if (!width)
+        while ((1U << width) < n)
+            ++width;
+    unsigned int slots = 1U << width;
+    if (slots < n)
         return 0;
     out->threads = n;
     out->cores = n / smt;
+    out->thread_slots = slots;
+    out->core_slots = slots / smt;
     return 1;
 }
 #endif
