@@ -1,10 +1,12 @@
 --- a/m0.h
 +++ b/m0.h
-@@ -49,3 +49,6 @@
+@@ -49,3 +49,8 @@
  	u64 nmi_unexpected;	/* 0xe0 */
 +	u64 lin_gs;		/* 0xe8 */
 +	u64 for_gs;		/* 0xf0 */
 +	u64 expected_ud;	/* 0xf8 */
++	u64 probe_ready;	/* 0x100 */
++	u64 probe_ack;		/* 0x108 */
  };
  
 --- a/world.S

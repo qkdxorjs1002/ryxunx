@@ -94,7 +94,11 @@ grep -Fqx 'RX END OK' "$log"
 [[ $(grep -c '^RX PASS fki ' "$log") == 2 ]]
 grep -Fqx 'RX PASS reload' "$log"
 grep -Fqx 'RX PASS rejected-corrupt-platform' "$log"
-[[ $(grep -c '^RX PASS FKI separate-space' "$log") == 2 ]]
+awk '/^RX PASS FKI separate-space / {
+    if (NF != 6 || $5 !~ /^pages=[1-9][0-9]*$/ || $6 !~ /^switches=[1-9][0-9]*$/ ||
+        2 * substr($5,7) != 0 + substr($6,10)) bad = 1
+    records++
+} END { exit (bad || records != 2) }' "$log"
 [[ $(grep -c '^RX PASS XNU SecureDT cpus=' "$log") == 2 ]]
 [[ $(grep -c '^RX PASS FKI platform clock' "$log") == 2 ]]
 [[ $(grep -c '^RX PASS FKI disk GPT=primary+backup ' "$log") == $((3+RX_IDLE)) ]]
@@ -143,6 +147,9 @@ if [[ ${RX_LINKED:-0} == 1 ]]; then
         grep -q "^RX PASS Darwin RAM .* wake=$((1+RX_IDLE))$" "$log"
     fi
     if grep -Fqx '#define RX_HAS_LOCAL 1' "$OUT/modules/rx_linked.h"; then
+        if (( CORES * THREADS > 1 )); then
+            [[ $(grep -Fxc 'RX PASS FKI NMI private-GS Linux-GS private-GS' "$log") == 2 ]]
+        fi
         [[ $(grep -c '^RX PASS Darwin GS .* wake=0$' "$log") == 2 ]]
         [[ $(grep -c '^RX PASS Darwin GS ' "$log") == $((3+RX_IDLE)) ]]
         grep -q "^RX PASS Darwin GS .* wake=$((1+RX_IDLE))$" "$log"

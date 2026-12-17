@@ -211,10 +211,14 @@ check_clock() {
     if test -e /darwin-local; then
         local_reads=$(cat "$dir/gs_checks")
         faults=$(cat "$dir/gs_faults")
-        visits=$(cat "$dir/gs_visits")
+        gs_visits=$(cat "$dir/gs_visits")
         test "$local_reads" -eq "$reads" && test "$faults" -eq "$cpus" || exit 1
-        test "$visits" -gt "$(cat "$dir/switches")"
-        echo "RX PASS Darwin GS cpus=$cpus checks=$local_reads traps=$faults visits=$visits wake=$1"
+        test "$gs_visits" -gt "$(cat "$dir/switches")"
+        echo "RX PASS Darwin GS cpus=$cpus checks=$local_reads traps=$faults visits=$gs_visits wake=$1"
+        if test "$1" = 0 && test "$cpus" -gt 1; then
+            test "$(cat "$dir/nmi_roundtrips")" -eq 1
+            echo 'RX PASS FKI NMI private-GS Linux-GS private-GS'
+        fi
     fi
 }
 

@@ -451,6 +451,10 @@ out:
 	return rc;
 }
 
+#if RX_HAS_LOCAL
+#include "rx_nmi.h"
+#endif
+
 static int serve_disk(struct rx_world *w, struct rx_boot_record *r)
 {
 	struct rx_io *io = w->channel.va + RX_IO_PAGE;
@@ -947,6 +951,9 @@ static int __init rx_machine_init(void)
 	BUILD_BUG_ON(offsetof(struct m0_ctl, lin_gs) != 0xe8 ||
 		     offsetof(struct m0_ctl, for_gs) != 0xf0 ||
 		     offsetof(struct m0_ctl, expected_ud) != 0xf8 ||
+		     offsetof(struct m0_ctl, spin_cycles) != 0xc0 ||
+		     offsetof(struct m0_ctl, probe_ready) != 0x100 ||
+		     offsetof(struct m0_ctl, probe_ack) != 0x108 || M0_MODE_SPIN != 4 ||
 		     sizeof(struct m0_ctl) > M0_OFF_MBOX || M0_MODE_UD != 3);
 #endif
 	if (!boot_cpu_has(X86_FEATURE_HYPERVISOR) ||
@@ -984,6 +991,10 @@ static int __init rx_machine_init(void)
 		}
 		if (!rc)
 			rc = work_on_cpu(cpumask_first(cpu_online_mask), verify_pages, w);
+#if RX_HAS_LOCAL
+		if (!rc)
+			rc = work_on_cpu(cpumask_first(cpu_online_mask), rx_nmi_check, w);
+#endif
 		cpus_read_unlock();
 	}
 	if (!rc)

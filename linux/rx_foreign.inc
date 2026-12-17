@@ -15,6 +15,47 @@
 .Lrx_gs_expected_fault:
     ud2
 .Lrx_no_test_fault:
+    cmpq $4, 0x58(%rdi)
+    jne .Lrx_no_test_nmi
+    /* Report readiness only in the complete foreign context. The
+     * Linux handler checks its own GS and acknowledges the interrupt.
+     * Bound the wait by a TSC deadline, even if the other CPU stalls. */
+    rdgsbase %r10
+    cmpq 0xf0(%rdi), %r10
+    jne .Lrx_probe_failed
+    rdtsc
+    shlq $32, %rdx
+    orq %rdx, %rax
+    movq %rax, %r11
+    movq $1, 0x100(%rdi)
+.Lrx_probe_wait:
+    pause
+    cmpq $0, 0x108(%rdi)
+    jne .Lrx_probe_after
+    rdtsc
+    shlq $32, %rdx
+    orq %rdx, %rax
+    subq %r11, %rax
+    cmpq 0xc0(%rdi), %rax
+    jb .Lrx_probe_wait
+    jmp .Lrx_probe_failed
+.Lrx_probe_after:
+    cmpq $1, 0x108(%rdi)
+    jne .Lrx_probe_failed
+    rdgsbase %rax
+    cmpq %r10, %rax
+    jne .Lrx_probe_failed
+    movq %cr3, %rax
+    cmpq 0x10(%rdi), %rax
+    jne .Lrx_probe_failed
+    xorl %eax, %eax
+    jmp .Lrx_probe_exit
+.Lrx_probe_failed:
+    movl $103, %eax
+.Lrx_probe_exit:
+    movq $0, 0x100(%rdi)
+    jmp .Lrx_done
+.Lrx_no_test_nmi:
 #endif
     movq 0x800(%rdi), %r8
     movq %cr3, %rax

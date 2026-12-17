@@ -34,6 +34,8 @@ RULES = {
     "linux.darwin_ram": r"^RX PASS Darwin RAM pages=16384 free=15869 large=512 checks=[1-9]\d{0,2} wake=[012]$",
     "linux.darwin_ram_error": r"ryxunx: Darwin RAM validation failed \(-?\d{1,6}\)",
     "linux.darwin_gs": r"^RX PASS Darwin GS cpus=([1-9]\d{0,2}) checks=\d{1,3} traps=\1 visits=\d{1,8} wake=[012]$",
+    "linux.nmi_roundtrip": r"^RX PASS FKI NMI private-GS Linux-GS private-GS$",
+    "linux.nmi_error": r"ryxunx: NMI probe failed ",
     "linux.linked_error": r"ryxunx: (?:platform entry failed|development PE guest rip=)",
     "linux.xsave": r"^RX PASS XSAVE64/XRSTOR64 opmask=(?:832|1088) length=(?:2432|2688) k7\+zmm4\+zmm31$",
     "linux.fki_cpu": r"^RX PASS FKI separate-space pages=",

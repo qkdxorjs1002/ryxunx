@@ -207,6 +207,10 @@ class TestReport(unittest.TestCase):
         event = classify("\n".join((good,good.replace("traps=24","traps=0"),good+" "+PRIVATE)))
         self.assertEqual(event["counts"], {"linux.darwin_gs":1})
         self.assertNotIn(PRIVATE,str(event))
+        evidence = classify("RX PASS FKI NMI private-GS Linux-GS private-GS\n" +
+                            "ryxunx: NMI probe failed sent=1 ack=0 "+PRIVATE)
+        self.assertEqual(evidence["counts"], {"linux.nmi_roundtrip":1,"linux.nmi_error":1})
+        self.assertNotIn(PRIVATE,str(evidence))
 
     def test_diskless_acpi_and_routed_frames(self):
         event = classify("\n".join((
