@@ -1,0 +1,23 @@
+name: Tahoe desktop session
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'mac/Check-Desktop.command'
+      - 'mac/desktop.js'
+      - '.github/workflows/desktop.yml'
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: macos-26-intel
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Exercise native AppKit and Metal with system tools
+        run: |
+          /bin/bash -n mac/Check-Desktop.command
+          /bin/bash mac/Check-Desktop.command --ci
