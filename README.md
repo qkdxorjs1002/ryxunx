@@ -32,11 +32,11 @@ Windows의 WSL2 Debian 13, WSLg와 KVM을 사용하는 환경에서 아래 명�
 
 | 영역 | 실제로 확인한 동작 | 남은 검증 |
 |---|---|---|
-| Linux와 XNU | 별도 페이지 테이블에서 직접 연결한 Darwin 25의 PE 초기화, 부트 인수, SecureDT, 콘솔 정보, 24개 CPU 진입·복귀 | XNU 스케줄러, BSD, 루트 볼륨, launchd까지 통합 |
+| Linux와 XNU | 별도 페이지 테이블에서 직접 연결한 Darwin 25의 PE 초기화, 부트 인수, SecureDT, 초기 콘솔 출력, 24개 CPU 진입·복귀 | XNU 스케줄러, BSD, 루트 볼륨, launchd까지 통합 |
 | AMD 부팅 | 별도 VM에서 AMD 1Ah, 12코어·24스레드와 APIC 주소 32개, 2,432바이트 AVX-512 문맥 처리, 커널 스레드 19개 | Apple 암호 서비스와 확장을 포함한 일치하는 개발용 커널 모음 |
 | 실제 macOS | 별도 Intel 프로필 VM에서 Apple 복구 시스템의 WindowServer, 디스크 유틸리티, Tahoe 설치 앱 실행 | 설치 완료, 데스크톱과 앱, 재부팅, 장시간 안정성 |
 | 네트워크 | FKI를 통과한 가상 이더넷·WPA2 양방향 통신, 가상 BLE 광고와 GATT 읽기 | AX210, RTL8125, Bluetooth 컨트롤러의 macOS 연동 |
-| 전원 | 가상 ACPI 배터리, 전원 버튼으로 s2idle 복귀, S3 복귀, 동일한 PE 세션과 디스크 재확인 | 실제 대기 소비 전력, 충전 상태 전환, macOS 전원 서비스 |
+| 전원 | 가상 ACPI 배터리 75% 방전 → s2idle 복귀 후 76% 충전 → S3 복귀 후 75% 방전, 동일한 PE 세션과 디스크 재확인 | 실제 배터리와 대기 소비 전력, macOS 전원 서비스 |
 | 그래픽 | Radeon 890M에서 Vulkan 계산·래스터화, Metal 중간 코드의 변환과 계산 결과를 VM에서 확인 | macOS Metal 앱에서 Radeon까지의 전체 경로, WSL 공유 메모리 |
 | 화면·입력 | 두 방향의 2560×1600 논리 화면, 144Hz 가상 모드, 1920×1080 두 번째 출력, USB와 가상 터치 입력 | 실제 HDMI, HSX0324 패널, NVTK0603 터치, USB 절전 유지 |
 

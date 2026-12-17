@@ -70,6 +70,18 @@ static unsigned long last_usable;
 module_param(last_usable, ulong, 0444);
 static int pack_percent = -1;
 module_param(pack_percent, int, 0444);
+static int ac_online = -1, pack_charging = -1, pack_uv = -1;
+module_param(ac_online, int, 0444);
+module_param(pack_charging, int, 0444);
+module_param(pack_uv, int, 0444);
+
+static void record_pack(const struct fki_power *p)
+{
+	pack_percent = p->percent;
+	ac_online = p->online;
+	pack_charging = p->charging;
+	pack_uv = p->voltage_uv;
+}
 static bool portrait;
 module_param(portrait, bool, 0444);
 static unsigned int linked_major;
@@ -451,7 +463,7 @@ static long verify_platform(void *arg)
 	    (r->draw_console && r->console_frames != 1))
 		return -EIO;
 	last_usable = r->last_usable;
-	pack_percent = r->power.percent;
+	record_pack(&r->power);
 	platform_cpus = r->observed_cpus;
 	amd_family = r->amd ? r->family : 0;
 	visited_cpus++;
@@ -596,7 +608,7 @@ static long advance_power(void *arg)
 	    r->wake_count != sleep_cycles + 1 || last_usable != r->last_usable ||
 	    (RX_HAS_CONSOLE && r->console_frames != r->wake_count + 1))
 		return -EIO;
-	pack_percent = r->power.percent;
+	record_pack(&r->power);
 	return 0;
 }
 

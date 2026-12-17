@@ -55,8 +55,13 @@ static int display_platform(struct rx_boot_record *r)
             print_line(1180, 2, gray, "Development test   /   Kernel platform only", -1, ""))
             return -1;
     }
+    const char *source = r->power.online < 0 ? "unknown        " :
+        !r->power.online ? "on battery     " :
+        r->power.charging < 0 ? "AC connected   " :
+        r->power.charging ? "AC charging    " : "AC idle        ";
     if (print_line(764, 3, gray, "Battery           ", r->power.percent,
-                   r->power.percent < 0 ? "unknown    " : "%       ") ||
+                   r->power.percent < 0 ? "unknown    " : "%         ") ||
+        print_line(840, 3, gray, "Power             ", -1, source) ||
         print_line(936, 3, teal, "Resume count      ", (int)r->wake_count, "   "))
         return -1;
     r->console_frames = (unsigned int)r->wake_count+1;

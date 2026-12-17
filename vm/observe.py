@@ -7,6 +7,10 @@ import socket
 import sys
 import time
 from pathlib import Path
+if __package__:
+    from .battery import telemetry
+else:
+    from battery import telemetry
 
 
 def font_bytes(root):
@@ -19,34 +23,49 @@ def font_bytes(root):
     return font
 
 
-def console_pixels(rgb, portrait, font, wake, cpus):
-    """Independently compare XNU's rendered glyphs with logical KMS pixels."""
-    width = 1600 if portrait else 2560
-    if len(rgb) != 2560*1600*3:
-        return False
-    for sy, scale, color, text in (
+def console_lines(wake, cpus, charge):
+    return (
             (160,4,0x53dcc3,"ryxunx"),
             (276,4,0xe6f1ff,"Darwin 25  /  x86_64  /  Early console"),
             (460,3,0x9bb3c9,f"Platform Expert   {cpus} logical CPUs"),
-            (936,3,0x53dcc3,f"Resume count      {wake}   ")):
+            (764,3,0x9bb3c9,f"Battery           {76 if charge else 75}%"),
+            (840,3,0x9bb3c9,"Power             " + ("AC charging" if charge else "on battery ")),
+            (936,3,0x53dcc3,f"Resume count      {wake}   "))
+
+
+def console_pixels(rgb, portrait, font, wake, cpus, charge, mirror=False):
+    """Independently compare XNU's rendered glyphs with both KMS heads."""
+    width = 1920 if mirror else (1600 if portrait else 2560)
+    if len(rgb) != (1920*1080 if mirror else 2560*1600)*3:
+        return False
+    for sy, scale, color, text in console_lines(wake, cpus, charge):
         ink = color.to_bytes(3, "big")
-        for i, c in enumerate(text.encode("ascii")):
-            for row in range(16*scale):
-                bits = font[c*16+row//scale]
-                for col in range(8*scale):
-                    x, y = 160+8*i*scale+col, sy+row
-                    if portrait:
-                        x, y = 1599-y, x
-                    offset = (y*width+x)*3
-                    want = ink if bits & (1 << (col//scale)) else b"\0\0\0"
-                    if rgb[offset:offset+3] != want:
-                        return False
+        end = 160 + len(text)*8*scale
+        # 2560x1600 to a centred 1728x1080 image. Evaluate at the centre
+        # of each output pixel. Only the panel is physically rotated.
+        if mirror:
+            cols = [(96+x, (2*x+1)*20//27) for x in range(1728)]
+            rows = [(y, (2*y+1)*20//27) for y in range(1080)]
+        else:
+            cols = [(x,x) for x in range(160, end)]
+            rows = [(y,y) for y in range(sy, sy+16*scale)]
+        glyphs = [(x,(u-160)//scale) for x,u in cols if 160 <= u < end]
+        for y,v in rows:
+            if not sy <= v < sy+16*scale:
+                continue
+            for x,col in glyphs:
+                bits = font[ord(text[col//8])*16+(v-sy)//scale]
+                offset = ((x*width + 1599-y) if portrait and not mirror else y*width+x)*3
+                want = ink if bits & (1 << (col%8)) else b"\0\0\0"
+                if rgb[offset:offset+3] != want:
+                    return False
     return True
 
 
 class Monitor:
     def __init__(self, folder):
         self.folder = folder
+        self.charge = False
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.settimeout(12)
         self.sock.connect(str(folder / "monitor"))
@@ -89,12 +108,14 @@ class Monitor:
                     return False
         return True
 
-    def check_mirror(self):
+    def check_mirror(self, console=None):
         path = self.folder / "external.ppm"
         self.run("screendump", device="rx-secondary", head=0, filename=str(path))
         with path.open("rb") as f:
             if (f.readline().strip(),f.readline().strip(),f.readline().strip()) != (b"P6",b"1920 1080",b"255"):
                 return False
+            if console is not None:
+                return console_pixels(f.read(), False, *console, mirror=True)
             offset = f.tell()
             for x,y,color in ((94,270,0),(96,270,0xffffff),(1824,810,0),
                               (528,270,0x1c415e),(1392,270,0x2ab898),
@@ -105,6 +126,8 @@ class Monitor:
         return True
 
     def exercise(self, console=None):
+        if console:
+            console = (*console, self.charge)
         deadline = time.monotonic() + 40
         while not self.check_frame(console):
             if time.monotonic() > deadline:
@@ -112,14 +135,17 @@ class Monitor:
             time.sleep(0.5)
         if console is None:
             print("RX PASS scanout=2560x1600 pixels=6", flush=True)
-            if os.environ.get("RX_MIRROR") == "1":
-                while not self.check_mirror():
-                    if time.monotonic() > deadline:
-                        raise RuntimeError("unexpected second scanout or letterboxing")
-                    time.sleep(.5)
-                print("RX PASS mirror=1920x1080 fit=1728x1080 border=96",flush=True)
         else:
             print(f"RX PASS XNU console glyphs wake={console[1]} cpus={console[2]}",flush=True)
+        if os.environ.get("RX_MIRROR") == "1":
+            while not self.check_mirror(console):
+                if time.monotonic() > deadline:
+                    raise RuntimeError("unexpected second scanout or letterboxing")
+                time.sleep(.5)
+            if console:
+                print(f"RX PASS XNU mirror glyphs wake={console[1]} ac={int(self.charge)}", flush=True)
+            else:
+                print("RX PASS mirror=1920x1080 fit=1728x1080 border=96",flush=True)
         # Evdev suppresses unchanged ABS values. Exercise a motion on every
         # run, including when the USB controller retained its last sample.
         for x, y in ((4000, 5000), (23000, 10000)):
@@ -137,6 +163,8 @@ class Monitor:
                 self.run("quit")
                 raise RuntimeError("guest did not enter S3")
             time.sleep(0.05)
+        telemetry(self.folder, charge=False)
+        self.charge = False
         self.run("system_wakeup")
         print("RX PASS QMP observed suspended, requested wake", flush=True)
 
@@ -149,6 +177,8 @@ class Monitor:
         time.sleep(7)
         if self.run("query-status")["status"] != "running":
             raise RuntimeError("Unexpected s2idle VM state")
+        telemetry(self.folder, charge=True)
+        self.charge = True
         self.run("system_powerdown")
         print("RX CHECK sent guest ACPI power button", flush=True)
 

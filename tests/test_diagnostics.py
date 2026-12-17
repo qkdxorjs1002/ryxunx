@@ -169,6 +169,20 @@ class TestReport(unittest.TestCase):
         self.assertNotIn("mac.metal_correct",ev["counts"])
         check_clear(self,str(ev))
 
+    def test_power_and_console_events(self):
+        data = "\n".join((
+            "RX PASS FKI battery=76% ac=1 charging=1 uv=11850000",
+            "RX PASS XNU mirror glyphs wake=1 ac=1",
+            "RX PASS FKI battery=75% ac=0 charging=0 uv=11400000",
+            "RX PASS XNU console glyphs wake=2 cpus=24",
+            "RX PASS FKI battery=76% ac=1 charging=0 uv=11400000",
+            "RX PASS XNU console glyphs wake=2 cpus=24 " + PRIVATE,
+        ))
+        result = classify(data)
+        self.assertEqual(result["counts"], {"linux.battery_ac": 1, "linux.battery_dc": 1,
+            "linux.console_glyphs": 1, "linux.mirror_glyphs": 1})
+        self.assertNotIn(PRIVATE, str(result))
+
     def test_linked_pe_is_distinct_from_userspace(self):
         event = classify("\n".join([
             "RX PASS linked Darwin=25 PE_init_platform+bootargs+console+SecureDT cpus=24 portrait=1",

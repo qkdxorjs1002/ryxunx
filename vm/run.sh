@@ -38,6 +38,7 @@ test -r "$KERNEL" && test -s "$OUT/initramfs.gz" || { echo "Missing kernel or in
 tmp=$(mktemp -d "$OUT/qemu.XXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 python3 vm/testdisk.py "$tmp/disk.raw"
+python3 vm/battery.py "$tmp"
 cp "$OVMF/OVMF_VARS_4M.fd" "$tmp/vars.fd"
 log=$tmp/test.log
 kernel_log=$tmp/kernel.log
@@ -47,10 +48,15 @@ if [[ ${RX_M2V:-0} == 1 ]]; then
     launcher=(python3 vm/gpu/stream.py)
 fi
 rc=0
+# QEMU's Q35 DSDT revision 1 limits AML arithmetic to 32 bits, including
+# SSDTs. Keep this virtual machine's PCI registers inside that aperture.
 timeout --kill-after=5 360 "${launcher[@]}" qemu-system-x86_64 -nodefaults -no-user-config \
     -machine "q35,accel=$ACCEL" -cpu "$cpu" -smp "sockets=1,cores=$CORES,threads=$THREADS" -m "$RAM" \
     -smbios type=1,product=ryxunx-fki-test \
     -global ICH9-LPC.disable_s3=0 -acpitable "file=$OUT/battery.aml" \
+    -fw_cfg name=opt/ovmf/X-PciMmio64Mb,string=0 \
+    -object "memory-backend-file,id=rx-telemetry,size=1M,mem-path=$tmp/battery.bin,share=on" \
+    -device ivshmem-plain,id=rx-battery,addr=0xd,memdev=rx-telemetry \
     -drive "if=pflash,format=raw,readonly=on,file=$OVMF/OVMF_CODE_4M.fd" \
     -drive "if=pflash,format=raw,file=$tmp/vars.fd" \
     -L "$ROOT/usr/share/qemu" -name 'ryxunx | x86_64 | GPD validation' \
@@ -88,7 +94,9 @@ grep -Fqx 'RX PASS rejected-corrupt-platform' "$log"
 [[ $(grep -c '^RX PASS FKI platform clock' "$log") == 2 ]]
 [[ $(grep -c '^RX PASS diagnostics zip=2 mode=0600' "$log") == 2 ]]
 grep -Fqx 'RX PASS guest-s3-resume' "$log"
+grep -Fqx 'RX PASS FKI battery=75% ac=0 charging=0 uv=11400000' "$log"
 if [[ $RX_IDLE == 1 ]]; then
+    grep -Fqx 'RX PASS FKI battery=76% ac=1 charging=1 uv=11850000' "$log"
     grep -q '^RX PASS guest-s2idle-resume elapsed=' "$log"
     grep -Fqx 'RX CHECK sent guest ACPI power button' "$log"
     grep -Fq 'PM: suspend entry (s2idle)' "$OUT/guest-kernel.log"
@@ -112,6 +120,9 @@ if [[ ${RX_LINKED:-0} == 1 ]]; then
     [[ $(grep -c "^RX PASS linked Darwin=25 .* portrait=$rotate$" "$log") == 2 ]]
     if grep -Fqx '#define RX_HAS_CONSOLE 1' "$OUT/modules/rx_linked.h"; then
         [[ $(grep -c '^RX PASS XNU console glyphs' "$log") == $((2+RX_IDLE)) ]]
+        if [[ $RX_MIRROR == 1 ]]; then
+            [[ $(grep -c '^RX PASS XNU mirror glyphs' "$log") == $((2+RX_IDLE)) ]]
+        fi
     fi
 else
     [[ $(grep -c '^RX PASS data-only image NX' "$log") == 2 ]]

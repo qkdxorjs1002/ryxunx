@@ -22,6 +22,24 @@ set -eu
 echo "RX BOOT $(uname -m) $(uname -r) cpus=$(nproc)"
 grep -m1 'model name' /proc/cpuinfo
 test -d /sys/firmware/efi
+test "$(cat /sys/class/dmi/id/product_name)" = ryxunx-fki-test
+# QEMU's unclaimed ivshmem device supplies only the virtual battery's
+# registers. Enable decoding through the PCI core before loading ACPI AC
+# and battery drivers, which read those registers during probe.
+telemetry=/sys/bus/pci/devices/0000:00:0d.0
+test "$(cat "$telemetry/vendor") $(cat "$telemetry/device")" = "0x1af4 0x1110"
+test ! -L "$telemetry/driver"
+# The Q35 DSDT uses 32-bit AML integers. Reject an unassigned or high
+# BAR before ACPI can truncate its address while reading the battery.
+read -r bar_start bar_end flags <<EOF
+$(sed -n 3p "$telemetry/resource")
+EOF
+test "$((bar_start))" -gt 0 && test "$((bar_end))" -le 4294967295 &&
+    test "$((bar_end-bar_start+1))" -eq 1048576 || {
+        echo 'RX FAIL battery BAR2 needs a low 1 MiB PCI window'
+        exit 1
+    }
+if test "$(cat "$telemetry/enable")" = 0; then echo 1 >"$telemetry/enable"; fi
 while read -r module; do insmod "$module"; done </drivers
 # Device discovery is asynchronous. Bound the wait and assert actual nodes.
 timeout 12 sh -c 'until test -b /dev/nvme0n1 && test -d /sys/class/net/eth0 &&
@@ -116,7 +134,18 @@ resume_check() {
     test "$(cat /sys/module/rx_machine_test/parameters/sleep_cycles)" = "$expected"
     test "$(cat /sys/module/rx_machine_test/parameters/pm_failures)" = 0
     /xsave-test
-    test "$(cat /sys/module/rx_machine_test/parameters/pack_percent)" = 75
+    params=/sys/module/rx_machine_test/parameters
+    level=$(cat "$params/pack_percent")
+    online=$(cat "$params/ac_online")
+    charging=$(cat "$params/pack_charging")
+    uv=$(cat "$params/pack_uv")
+    echo "RX CHECK power $mode percent=$level online=$online charging=$charging voltage=$uv"
+    if test "$mode" = s2idle; then
+        test "$level $online $charging $uv" = "76 1 1 11850000"
+    else
+        test "$level $online $charging $uv" = "75 0 0 11400000"
+    fi
+    echo "RX PASS FKI battery=$level% ac=$online charging=$charging uv=$uv"
     echo "RX PASS retained PE session, SecureDT, power and NVMe-GPT after $mode"
     # Verify traffic, not just the node. Also compare the USB topology
     # before/after sleep so re-enumeration is visible to diagnostics.
@@ -185,6 +214,7 @@ for i in 1 2; do
         test "$major" -eq 0
         echo 'RX PASS data-only image NX'
     fi
+    echo "RX CHECK boot battery=$(cat /sys/module/rx_machine_test/parameters/pack_percent)"
     test "$(cat /sys/module/rx_machine_test/parameters/pack_percent)" = 75
     test "$(cat /sys/module/rx_machine_test/parameters/last_usable)" = 131038
     echo "RX PASS FKI platform clock battery=75% NVMe-GPT"
@@ -231,7 +261,7 @@ for i in 1 2; do
         before_usb=$(usb_devices)
         grep -qw deep /sys/power/mem_sleep
         echo deep > /sys/power/mem_sleep
-        echo 'ryxunx   /   ACPI battery 75%   /   Suspending guest' > /dev/tty1
+        echo 'ryxunx   /   ACPI   /   Suspending guest' > /dev/tty1
         echo 'RX CHECK guest-s3'
         echo mem > /sys/power/state
         resume_check "$((cycles+1))" S3
