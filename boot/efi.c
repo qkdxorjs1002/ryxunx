@@ -15,6 +15,19 @@ _Static_assert(sizeof(EFI_MEMORY_DESCRIPTOR)==sizeof(EfiMemoryRange), "EFI ABI")
 struct transfer { u32 args, entry, source, destination, words; };
 extern __attribute__((noreturn)) void enter_legacy(const struct transfer *state);
 
+/* The public kernel test uses a different EFI image without a root disk.
+ * The recovery loader continues to require an actual kernel collection. */
+#ifdef RX_DIAGNOSTIC_KERNEL
+#define RX_STANDALONE 1
+#else
+#define RX_STANDALONE 0
+#endif
+#if defined(RX_DIAGNOSTIC_KERNEL) || defined(RX_DIAGNOSTIC_FILESET)
+#define RX_DISKLESS 1
+#else
+#define RX_DISKLESS 0
+#endif
+
 static void serial(const char *s) {
     while (*s) {
         while (!(in(0x3fd) & 0x20)) {}
@@ -210,7 +223,9 @@ EFI_STATUS efi_main(EFI_HANDLE handle, EFI_SYSTEM_TABLE *st) {
     EFI_FILE_HANDLE disk=NULL, volume;
     char uuid[37]={};
     EFI_STATUS mode=dir->Open(dir,&volume,L"volume",EFI_FILE_MODE_READ,0);
-    if (mode==EFI_NOT_FOUND) {
+    if (RX_DISKLESS) {
+        if (mode!=EFI_NOT_FOUND) stop("Unexpected standalone volume");
+    } else if (mode==EFI_NOT_FOUND) {
         disk=open_asset(dir,L"ramdisk",384u<<20,&rdsize);
     } else {
         check(mode,"Boot volume");
@@ -223,12 +238,15 @@ EFI_STATUS efi_main(EFI_HANDLE handle, EFI_SYSTEM_TABLE *st) {
     }
     EFI_PHYSICAL_ADDRESS file=UINT32_MAX;
     check(BS->AllocatePages(AllocateMaxAddress,EfiLoaderData,ROUND(kcsize)/PAGE,&file),"KC buffer");
-    Print(L"Reading Intel kernel collection...\r\n");
+    Print(RX_STANDALONE ? L"Reading public XNU test kernel...\r\n" :
+                          L"Reading Intel kernel collection...\r\n");
     read_asset(kc,(void*)file,kcsize);
     struct xnu_image img;
     if (macho_load(&img,(const void*)file,kcsize,~0UL) ||
-        img.filetype!=MH_FILESET || img.vmlow<VM_BASE+0x100000 ||
+        img.filetype!=(RX_STANDALONE ? 2 : MH_FILESET) || img.vmlow<VM_BASE+0x100000 ||
         img.vmhigh>VM_BASE+(256u<<20)) stop("Invalid Intel KC");
+    if (RX_DISKLESS && img.entry!=macho_sym(&img,"__start") &&
+        img.entry!=macho_sym(&img,"_pstart")) stop("Unexpected standalone entry");
     u32 low=img.vmlow-VM_BASE, addr=ROUND((u32)(img.vmhigh-VM_BASE));
     u32 rd=addr+3*PAGE+MAP_BYTES, window=rd+ROUND(rdsize), end=window+RT_WINDOW;
     reserve(addr,end);
@@ -250,13 +268,19 @@ EFI_STATUS efi_main(EFI_HANDLE handle, EFI_SYSTEM_TABLE *st) {
     ba->efiMode=kBootArgsEfiMode64;
     ba->kaddr=low;
     ba->ksize=end-low;
-    ba->KC_hdrs_vaddr=collection(&img);
+    /* XNU's i386 vstart handles unslid MH_EXECUTE without a fileset. */
+    ba->KC_hdrs_vaddr=RX_STANDALONE ? 0 : collection(&img);
     ba->Video=video;
     ba->deviceTreeP=addr+PAGE;
     ba->efiSystemTable=addr+2*PAGE;
     ba->MemoryMap=addr+3*PAGE;
     get_clocks(&fw,ba);
-    if (disk) {
+    if (RX_DISKLESS) {
+        const char args[]="-v serial=3";
+        x_memcpy(ba->CommandLine,args,sizeof(args));
+        serial(RX_STANDALONE ? "RX development kernel: no KC or root disk\r\n" :
+                               "RX development kernel: single kernel fileset, no root disk\r\n");
+    } else if (disk) {
         const char args[]="-v serial=3 cpus=1 rd=md0";
         x_memcpy(ba->CommandLine,args,sizeof(args));
     } else {

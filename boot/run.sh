@@ -10,6 +10,18 @@ rd=$MEDIA/x86_64SURamDisk.dmg
 test -r "$kc" || { echo 'No local Intel KC' >&2; exit 1; }
 storage=()
 input=()
+desktop=${INSTALL_VM:-0}
+export INSTALL_VM=$desktop
+if [[ $desktop == 1 ]]; then
+    [[ ${SYSTEM:-} == recovery && ${FIRMWARE:-ovmf} == ovmf && ${BLANK_TARGET:-0} == 0 ]] ||
+        { echo "Installer requires the private recovery environment" >&2; exit 2; }
+    private=$(realpath "$OUT")/tahoe-vm
+    vmid=$(python3 boot/private_vm.py "$private" "$ROOT/usr/share/OVMF/OVMF_VARS_4M.fd")
+    exec 9<"$private/vmid"
+    flock -n 9 || { echo 'Another session owns this disk' >&2; exit 1; }
+    echo 'Private 128 GiB VM target, outbound user network, no host disk or port forwarding.'
+    echo 'Read and accept the Apple agreement yourself before continuing in the guest.'
+fi
 case ${SYSTEM:=update} in
     update)
         test -r "$rd" || { echo 'No Intel update RAM disk' >&2; exit 1; } ;;
@@ -32,7 +44,9 @@ case ${SYSTEM:=update} in
         if [[ ${VM_CPU_TABLE:-1} == 1 ]]; then
             input+=(-acpitable "file=$OUT/boot/cpu.aml")
         fi
-        if [[ ${VIRTUAL_LAN:-0} == 1 ]]; then
+        if [[ $desktop == 1 ]]; then
+            input+=(-netdev user,id=lan,ipv6=off -device virtio-net-pci,netdev=lan,romfile=)
+        elif [[ ${VIRTUAL_LAN:-0} == 1 ]]; then
             input+=(-netdev user,id=lan,restrict=on -device virtio-net-pci,netdev=lan,romfile=)
         fi
         case ${STORAGE:=nvme} in
@@ -45,7 +59,11 @@ esac
 "$OUT/inspect-xnu" "$kc"
 temp=$(mktemp -d "$OUT/boot/vm.XXXXXX")
 trap 'rm -rf -- "$temp"' EXIT
-if [[ $SYSTEM == recovery && ${BLANK_TARGET:-0} == 1 ]]; then
+if [[ $desktop == 1 ]]; then
+    storage+=(-drive "if=none,format=raw,id=target,file=$private/target.raw,cache=writeback"
+              -device nvme,drive=target,serial=ryxunx-target,bootindex=3)
+    echo "Private installer QMP in $temp"
+elif [[ $SYSTEM == recovery && ${BLANK_TARGET:-0} == 1 ]]; then
     truncate -s 96G "$temp/test-target.raw"
     storage+=(-drive "if=none,format=raw,id=target,file=$temp/test-target.raw"
               -device nvme,drive=target,serial=ryxunx-target,bootindex=3)
@@ -82,12 +100,17 @@ case ${FIRMWARE:=ovmf} in
         else
             mcopy -i "$esp" "$MEDIA/BaseSystem.uuid" ::volume
         fi
-        # Pass the same disposable VM identity to QEMU and /efi/platform.
-        vmid=$(python3 -c 'import sys, uuid; u=uuid.uuid4(); open(sys.argv[1], "wb").write(u.bytes_le); print(u)' "$temp/vmid")
-        mcopy -i "$esp" "$temp/vmid" ::vmid
-        cp "$ROOT/usr/share/OVMF/OVMF_VARS_4M.fd" "$temp/vars.fd"
+        # Keep the VM identity and variables only for a persistent install.
+        state=$temp
+        if [[ $desktop == 1 ]]; then
+            state=$private
+        else
+            vmid=$(python3 -c 'import sys, uuid; u=uuid.uuid4(); open(sys.argv[1], "wb").write(u.bytes_le); print(u)' "$temp/vmid")
+            cp "$ROOT/usr/share/OVMF/OVMF_VARS_4M.fd" "$state/vars.fd"
+        fi
+        mcopy -i "$esp" "$state/vmid" ::vmid
         firmware=(-drive "if=pflash,format=raw,readonly=on,file=$ROOT/usr/share/OVMF/OVMF_CODE_4M.fd"
-                  -drive "if=pflash,format=raw,file=$temp/vars.fd"
+                  -drive "if=pflash,format=raw,file=$state/vars.fd"
                   -drive "if=none,format=raw,file=$esp,id=esp,readonly=on"
                   -device virtio-blk-pci,drive=esp,romfile=,bootindex=1
                   -device "$display" -uuid "$vmid"
@@ -102,10 +125,17 @@ case ${FIRMWARE:=ovmf} in
 esac
 log=$(mktemp "$OUT/boot/$CPU_PROFILE-$FIRMWARE-$SYSTEM-${STORAGE:-ram}-$PANEL.XXXXXX.log")
 echo "Private serial log $log"
-# Only the VM-owned media above. If enabled, SLIRP is isolated.
+# Only VM-owned media. Recovery tests use restricted SLIRP. Interactive
+# installation needs DHCP and outbound access to Apple's installer servers.
+memory=6144
+if [[ $desktop == 1 ]]; then
+    memory=8192
+    SECONDS_LIMIT=0
+    unset RX_POINTER RX_FRAME_DIR
+fi
 rc=0
 timeout -k 5 "${SECONDS_LIMIT:-30}" qemu-system-x86_64 -nodefaults -no-user-config \
-    -machine "q35,accel=$accel" -m 6144 -smp "$VCPUS" -cpu "$cpu" -no-reboot \
+    -machine "q35,accel=$accel" -m "$memory" -smp "$VCPUS" -cpu "$cpu" -no-reboot \
     -name "ryxunx | Intel Tahoe $SYSTEM | $CPU_PROFILE | $FIRMWARE" -display gtk,zoom-to-fit=on \
     -L "$ROOT/usr/share/qemu" "${firmware[@]}" "${storage[@]}" "${input[@]}" \
     -serial stdio -monitor none -qmp "unix:$temp/monitor,server=on,wait=off" \

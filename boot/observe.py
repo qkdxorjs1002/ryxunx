@@ -28,13 +28,19 @@ def symbols(path):
             yield cmd, pos
             pos += size
 
-    for cmd, pos in commands(0):
-        if cmd != 0x80000035:
-            continue
-        entry = struct.unpack_from("<I", image, pos + 24)[0]
-        if image[pos+entry:pos+entry+17] != b"com.apple.kernel\0":
-            continue
-        inner = struct.unpack_from("<Q", image, pos + 16)[0]
+    def kernels():
+        if struct.unpack_from("<I", image, 12)[0] == 2:
+            yield 0
+            return
+        for cmd, pos in commands(0):
+            if cmd != 0x80000035:
+                continue
+            entry = struct.unpack_from("<I", image, pos + 24)[0]
+            if image[pos+entry:pos+entry+17] != b"com.apple.kernel\0":
+                continue
+            yield struct.unpack_from("<Q", image, pos + 16)[0]
+
+    for inner in kernels():
         for kind, p in commands(inner):
             if kind != 2:
                 continue
@@ -66,9 +72,27 @@ def milestones(monitor, table):
     vp = read_word(monitor, table, "_rootvp")
     if vp is not None:
         status["rootvp"] = int(vp != 0)
+    if os.environ.get("XNU_DEVELOPMENT"):
+        # Only presence, aggregate thread count and the selected XSAVE
+        # format. Never log a pointer or any cryptographic state.
+        crypto = read_word(monitor, table, "_g_crypto_funcs")
+        if crypto is not None:
+            status["crypto_registered"] = int(crypto != 0)
+        status["threads"] = read_word(monitor, table, "_threads_count", "w")
+        status["opmask"] = read_word(monitor, table, "_fp_avx512_offset", "w")
     values = " ".join(f"{k}={v}" for k, v in status.items() if v is not None)
     if values:
         print("RX STATE", values, flush=True)
+    if os.environ.get("XNU_DEVELOPMENT") and "_topoParms" in table:
+        # First 16 uint32_t fields of x86_topology_parameters in 25.5.
+        # Only inspect the diskless, self-built development kernel.
+        address = table["_topoParms"]
+        raw = monitor.run("human-monitor-command", **{"command-line":f"x /16wx {address:#x}"})
+        words = [int(v, 16) for v in re.findall(r"0x([0-9a-f]{8})\b", raw)]
+        if len(words) == 16 and any(words):
+            print("RX TOPOLOGY llc_threads=%u llc_slots=%u smt=%u dies=%u "
+                  "die_slots=%u threads=%u slots=%u cores=%u core_slots=%u" %
+                  tuple(words[i] for i in (2, 3, 4, 8, 9, 12, 13, 14, 15)), flush=True)
 
 
 def read_debug(monitor, table):
@@ -143,7 +167,8 @@ def main():
     for raw in sys.stdin.buffer:
         sys.stdout.buffer.write(raw)
         sys.stdout.buffer.flush()
-        if raw.startswith(b"Handing CPU") and observer is None:
+        if (raw.startswith(b"Handing CPU") and observer is None
+                and os.environ.get("INSTALL_VM") != "1"):
             observer = threading.Thread(target=observe, args=(Path(sys.argv[1]), Path(sys.argv[2])), daemon=True)
             observer.start()
 

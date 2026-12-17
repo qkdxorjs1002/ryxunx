@@ -12,6 +12,12 @@ flags=(-ffreestanding -fno-stack-protector -fno-stack-check -fshort-wchar
        -fpic -mno-red-zone -maccumulate-outgoing-args -DGNU_EFI_USE_MS_ABI
        -fno-builtin -O2 -Wall -Wextra -Werror -I"$inc" -I"$inc/x86_64"
        -I"$OUT/xnu-ko" -I"$XNU_SRC/pexpert")
+case ${RX_ENTRY:-fileset} in
+    fileset) ;;
+    development) flags+=(-DRX_DIAGNOSTIC_KERNEL=1) ;;
+    development-fileset) flags+=(-DRX_DIAGNOSTIC_FILESET=1) ;;
+    *) echo 'Unknown kernel profile' >&2; exit 2 ;;
+esac
 cc "${flags[@]}" -c boot/efi.c -o "$out/efi.o"
 cc "${flags[@]}" -c boot/compat.S -o "$out/compat.o"
 cc "${flags[@]}" -c "$OUT/xnu-ko/macho.c" -o "$out/efi-macho.o"
