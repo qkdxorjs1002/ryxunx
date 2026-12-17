@@ -17,6 +17,8 @@ bash tools/fetch.sh --xnu
 python3 -m unittest discover -s tests -v
 cc -std=gnu11 -Wall -Wextra -Werror -O2 xnu/topology_test.c -o "$OUT/topology"
 "$OUT/topology"
+cc -std=gnu11 -Wall -Wextra -Werror -O2 xnu/local_test.c -o "$OUT/local-test"
+"$OUT/local-test"
 cc -std=gnu11 -Wall -Wextra -Werror -O2 xnu/clock_test.c -o "$OUT/clock-test"
 "$OUT/clock-test"
 cc -std=gnu11 -Wall -Wextra -Werror -O2 -Iupstream/xnu-patches/include \

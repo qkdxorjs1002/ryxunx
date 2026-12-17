@@ -32,6 +32,7 @@ on:
       - 'linux/rx_battery.h'
       - 'linux/rx_memory.h'
       - 'xnu/ryxunx_memory.inc'
+      - 'xnu/ryxunx_local.inc'
       - 'xnu/ryxunx_hosted.h'
       - 'xnu/ryxunx_cpu.inc'
       - 'xnu/ryxunx_clock.inc'
