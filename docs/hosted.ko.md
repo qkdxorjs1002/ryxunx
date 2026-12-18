@@ -130,6 +130,7 @@ mkdir -m 700 /tmp/rxlab && cd /tmp/rxlab &&
 ./rxprobe venus
 ./rxprobe ble
 ./rxprobe pointer
+./rxprobe display
 ```
 
 CoreWLAN은 `en1`의 전원과 현재 채널을 읽습니다. 채널 0일 때는 연결을 확인할 수 없습니다.
@@ -142,6 +143,8 @@ CoreBluetooth는 중앙 관리자 콜백과 상태를 함께 보고합니다. �
 추가해 상위 Intel 포크의 MacBookPro16,2 가상 UART 구성을 비교할 수 있습니다.
 이 경우 `hw.model`도 바뀝니다. GPD 기본 구성 및 설치본과 구분하세요.
 `pointer`는 현재 왼쪽 버튼 상태와 HID·세션별 누름, 해제, 이동, 끌기 횟수를 표시합니다.
+`display`는 CoreGraphics의 주 화면 픽셀 수, 논리 크기와 공칭 주사율을 읽습니다.
+주사율이 0이면 보고되지 않은 값으로 취급합니다. 실물 패널의 초당 프레임 수는 따로 측정해야 합니다.
 장치 인식 여부와 실제 주변 기기 연결, 하드웨어 가속 여부는 따로 확인해야 합니다.
 실행 한도가 지나면 앱과 임시 폴더도 VM과 함께 사라집니다.
 

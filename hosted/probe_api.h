@@ -11,6 +11,15 @@ extern int puts(const char *);
 extern int printf(const char *,...) __attribute__((format(printf,1,2)));
 extern int strcmp(const char *,const char *);
 typedef int CGEventSourceStateID;
+typedef struct CGDisplayMode *CGDisplayModeRef;
+extern unsigned int CGMainDisplayID(void);
+extern CGDisplayModeRef CGDisplayCopyDisplayMode(unsigned int);
+extern unsigned long CGDisplayModeGetPixelWidth(CGDisplayModeRef);
+extern unsigned long CGDisplayModeGetPixelHeight(CGDisplayModeRef);
+extern unsigned long CGDisplayModeGetWidth(CGDisplayModeRef);
+extern unsigned long CGDisplayModeGetHeight(CGDisplayModeRef);
+extern double CGDisplayModeGetRefreshRate(CGDisplayModeRef);
+extern void CGDisplayModeRelease(CGDisplayModeRef);
 enum { kCGEventSourceStateHIDSystemState=1, kCGEventSourceStateCombinedSessionState=0,
        kCGMouseButtonLeft=0, kCGEventLeftMouseDown=1, kCGEventLeftMouseUp=2,
        kCGEventMouseMoved=5, kCGEventLeftMouseDragged=6 };

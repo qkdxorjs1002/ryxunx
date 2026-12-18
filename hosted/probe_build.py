@@ -35,6 +35,9 @@ INTERFACES = {
     framework("CoreBluetooth"): ("_OBJC_CLASS_$_CBCentralManager",),
     framework("CoreGraphics"): (
         "_CGEventSourceButtonState", "_CGEventSourceCounterForEventType",
+        "_CGMainDisplayID", "_CGDisplayCopyDisplayMode", "_CGDisplayModeGetPixelWidth",
+        "_CGDisplayModeGetPixelHeight", "_CGDisplayModeGetWidth", "_CGDisplayModeGetHeight",
+        "_CGDisplayModeGetRefreshRate", "_CGDisplayModeRelease",
     ),
     framework("CoreWLAN"): ("_OBJC_CLASS_$_CWWiFiClient",),
     framework("Metal"): ("_MTLCreateSystemDefaultDevice",),

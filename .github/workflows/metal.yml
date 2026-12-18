@@ -1,0 +1,51 @@
+name: Intel Metal test pair
+on:
+  workflow_dispatch:
+    inputs:
+      recipient:
+        description: This PC's public age X25519 recipient for a single one-day encrypted test pair
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check the pinned open sources
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 26
+          bash tools/fetch.sh
+      - name: Link the Intel driver and test application
+        run: bash mac/ci.sh Metal bash mac/build-metal-test.sh
+      - name: Validate and encrypt only the plug-in and test application
+        env:
+          RX_RECIPIENT: ${{ inputs.recipient }}
+        run: |
+          set -euo pipefail
+          dest=$(mktemp -d "$RUNNER_TEMP/age.XXXXXX")
+          curl --proto '=https' --proto-redir '=https' --fail --location --silent \
+            --show-error --retry 3 --max-time 120 \
+            https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-darwin-amd64.tar.gz \
+            -o "$dest/tool.tar.gz"
+          (cd "$dest" && echo "1e85787809b37cd1917f67029f47f47ee9c9940545beb1f60e08ee5feac3fade  tool.tar.gz" | shasum -a 256 -c -)
+          tar -xzf "$dest/tool.tar.gz" -C "$dest" age/age
+          export PATH="$dest/age:$PATH"
+          test "$(command -v age)" = "$dest/age/age"
+          python3 -m tools.metal_payload seal
+      - name: Keep only ciphertext for one day
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ryxunx-metal-${{ github.sha }}
+          path: ${{ runner.temp }}/ryxunx-metal.age
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+          include-hidden-files: false

@@ -37,7 +37,7 @@ jobs:
             hosted/probe.m hosted/venus_client.c -framework CoreGraphics -framework CoreWLAN \
             -framework IOKit -framework CoreBluetooth -framework Metal -framework Foundation \
             -Wl,-sectcreate,__TEXT,__info_plist,hosted/probe.plist -o "$out"
-          lipo -verify_arch x86_64 "$out"
+          lipo "$out" -verify_arch x86_64
           "$out" metal
           rc=0
           "$out" venus || rc=$?

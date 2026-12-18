@@ -15,6 +15,21 @@
 
 extern int rx_probe_venus(void);
 
+static int display_mode(void)
+{
+    CGDisplayModeRef mode=CGDisplayCopyDisplayMode(CGMainDisplayID());
+    if (!mode) return 2;
+    unsigned long w=CGDisplayModeGetPixelWidth(mode),h=CGDisplayModeGetPixelHeight(mode);
+    double hz=CGDisplayModeGetRefreshRate(mode);
+    printf("RX FRAMEWORK display pixels=%lux%lu points=%lux%lu reported_hz=%.3f\n",
+           w,h,(unsigned long)CGDisplayModeGetWidth(mode),
+           (unsigned long)CGDisplayModeGetHeight(mode),hz);
+    CGDisplayModeRelease(mode);
+    if (w!=2560 || h!=1600) return 3;
+    if (!hz) return 4; /* CoreGraphics does not report a rate on every output. */
+    return hz>=143.5 && hz<144.5 ? 0 : 5;
+}
+
 static int graphics(void)
 {
     id<MTLDevice> gpu=MTLCreateSystemDefaultDevice();
@@ -113,6 +128,7 @@ int main(int argc,char **argv)
         int rc=64;
         if (!strcmp(argv[1],"metal")) rc=graphics();
         if (!strcmp(argv[1],"venus")) rc=rx_probe_venus();
+        if (!strcmp(argv[1],"display")) rc=display_mode();
         if (!strcmp(argv[1],"wifi")) rc=wireless();
         if (!strcmp(argv[1],"pointer")) rc=pointer();
         if (!strcmp(argv[1],"ble")) rc=bluetooth();
