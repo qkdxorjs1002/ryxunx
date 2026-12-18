@@ -2,6 +2,12 @@ name: Intel Metal test pair
 on:
   workflow_dispatch:
     inputs:
+      transport:
+        description: IOKit for installed Tahoe, cable for the recovery app
+        type: choice
+        options: [iokit, cable]
+        default: iokit
+        required: false
       recipient:
         description: This PC's public age X25519 recipient for a single one-day encrypted test pair
         required: true
@@ -24,6 +30,8 @@ jobs:
           test "$(sw_vers -productVersion | cut -d. -f1)" = 26
           bash tools/fetch.sh
       - name: Link the Intel driver and test application
+        env:
+          RX_TRANSPORT: ${{ inputs.transport }}
         run: bash mac/ci.sh Metal bash mac/build-metal-test.sh
       - name: Validate and encrypt only the plug-in and test application
         env:

@@ -33,20 +33,54 @@ line="return class_addMethod((Class)cls, selector, (IMP)stub, method_getTypeEnco
 if src.count(line)!=1:
     raise SystemExit("Review upstream unsupported method handling")
 shim.write_text(src.replace("stubbed %s", "unsupported %s").replace(line,"return NO;"))
-# Limit the client to the single isolated virtual link even if it is
-# launched with a different environment. Do not use a host network socket.
+import os
 client=root/"wire/client.c"
 src=client.read_text()
 pre,rest=src.split("static bool xr_connect(void) {",1)
-end=rest.index("    char *c = strrchr(addr, ':');")
-client.write_text(pre+"""static bool xr_connect(void) {
+mode=os.environ.get("RX_TRANSPORT","iokit")
+if mode=="iokit":
+    # Keep only the native IOKit transport. Neither the environment nor
+    # a configuration file can redirect system drawing to a TCP socket.
+    body,after=rest.split("\n}",1)
+    bridge=body.split("#ifdef __APPLE__",1)[1].split("#endif",1)[0]
+    if (bridge.count("if (!e) {")!=1 or "IOServiceOpen(" not in bridge or
+            "XNUDRM_CONNECT_TYPE" not in bridge or "#define XR_VERSION 7" not in
+            (root/"wire/proto.h").read_text()):
+        raise SystemExit("Review IOKit transport ABI")
+    client.write_text(pre+"static bool xr_connect(void) {"+bridge.replace("if (!e) {","{")+"\n}"+after)
+    # The Vulkan loader and ICD live in the Linux guest. Metal.framework
+    # opens the same device as the explicit probe. Keep the upstream
+    # singleton and lock, do not search for a local software ICD.
+    front=root/"frontend/XnuCpuMetalPlugin.mm"
+    head,tail=front.read_text().split("- (id)initWithAcceleratorPort:(unsigned)port {",1)
+    locked,rest=tail.split("    Dl_info info = {};",1)
+    if "if (gSingletonDevice) return gSingletonDevice;" not in locked or not rest.rstrip().endswith("@end"):
+        raise SystemExit("Review Intel Metal entry point")
+    front.write_text(head+"- (id)initWithAcceleratorPort:(unsigned)port {"+locked+"""
+    if (!port || !IOObjectConformsTo(port, "XnuCpuMetalAccelerator")) return nil;
+    id device=xnu_cpu_metal_open_device_direct(nullptr, nullptr, nullptr, nullptr, port);
+    if (device) xcmCapsToRegistry(port, "ryxunx-iokit-m2v-v7");
+    return device;
+}
+@end
+""")
+elif mode=="cable":
+    end=rest.index("    char *c = strrchr(addr, ':');")
+    client.write_text(pre+"""static bool xr_connect(void) {
     char addr[] = "198.51.100.1:8164";
 """+rest[end:])
+else:
+    raise SystemExit("Unknown Metal test transport")
 PY
 python3 "$work/wire/gen.py" "$bridge/xnu_m2v.h" >/dev/null
 common=(-arch x86_64 -mmacosx-version-min=26.0 -isysroot "$sdk" -O2 -I"$bridge")
 xcrun clang "${common[@]}" -std=gnu11 -I"$work/wire" -I"$gpu/xnu-drm" \
     -c "$work/wire/client.c" -o "$work/client.o"
+if [[ ${RX_TRANSPORT:-iokit} == iokit ]]; then
+    nm -u "$work/client.o" >"$work/imports"
+    grep -q ' _IOServiceOpen$' "$work/imports"
+    if grep -Eq ' _(connect|socket|getaddrinfo)$' "$work/imports"; then exit 1; fi
+fi
 cp "$work/frontend/Info.plist" "$bundle/Contents/"
 xcrun clang++ "${common[@]}" -std=c++20 -fobjc-arc -fblocks -bundle \
     -F"$sdk/System/Library/PrivateFrameworks" -I"$work/frontend" \

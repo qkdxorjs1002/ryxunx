@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Intel Tahoe test of an app-local Metal plug-in. All shader inputs and
+// Intel Tahoe test of system or app-local Metal. All shader inputs and
 // verifier code are ours. The VM contains neither the SDK nor a compiler.
 #import <AppKit/AppKit.h>
 #import <IOKit/IOKitLib.h>
@@ -160,26 +160,34 @@ static bool raster(id<MTLDevice> device, id<MTLCommandQueue> queue, id<MTLLibrar
     return show(preview);
 }
 
-static bool run(bool loadOnly)
+static bool run(bool loadOnly,bool systemDevice)
 {
     NSString *exe=NSBundle.mainBundle.executablePath;
     CHECK(exe.length);
     NSString *folder=exe.stringByDeletingLastPathComponent;
-    NSString *plugin=[folder stringByAppendingPathComponent:@"XnuCpuMetal.bundle/Contents/MacOS/XnuCpuMetal"];
-    void *image=dlopen(plugin.fileSystemRepresentation,RTLD_NOW|RTLD_LOCAL);
-    if (!image) fprintf(stderr,"RX Metal plugin error %s\n",dlerror());
-    CHECK(image);
     using Open=id<MTLDevice> (*)(io_service_t);
-    Open openDevice=reinterpret_cast<Open>(dlsym(image,"rx_open_renderer"));
-    CHECK(openDevice);
-    if (loadOnly) return true;
-    printf("RX Metal system default=%d\n",MTLCreateSystemDefaultDevice()!=nil);
+    Open openDevice=nullptr;
+    if (!systemDevice) {
+        NSString *plugin=[folder stringByAppendingPathComponent:@"XnuCpuMetal.bundle/Contents/MacOS/XnuCpuMetal"];
+        void *image=dlopen(plugin.fileSystemRepresentation,RTLD_NOW|RTLD_LOCAL);
+        if (!image) fprintf(stderr,"RX Metal plugin error %s\n",dlerror());
+        CHECK(image);
+        openDevice=reinterpret_cast<Open>(dlsym(image,"rx_open_renderer"));
+        CHECK(openDevice);
+        if (loadOnly) return true;
+    }
     io_service_t port=IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching("XnuCpuMetalAccelerator"));
     CHECK(port);
-    id<MTLDevice> gpu=openDevice(port);
+    uint64_t rid=0;
+    bool known=IORegistryEntryGetRegistryEntryID(port,&rid)==KERN_SUCCESS && rid!=0;
+    id<MTLDevice> gpu=systemDevice ? MTLCreateSystemDefaultDevice() : openDevice(port);
     IOObjectRelease(port);
     CHECK(gpu);
-    printf("RX Metal device opened through app plugin on Radeon 890M\n");
+    CHECK(known && gpu.registryID==rid);
+    if (systemDevice) {
+        CHECK([gpu.name containsString:@"Radeon"] && [gpu.name containsString:@"890M"]);
+    }
+    printf("RX Metal %s device opened on Radeon 890M\n",systemDevice?"system":"app");
     id<MTLCommandQueue> queue=[gpu newCommandQueue];
     CHECK(queue);
     NSData *input=[NSData dataWithContentsOfFile:[folder stringByAppendingPathComponent:@"panel.metallib"]];
@@ -192,17 +200,19 @@ static bool run(bool loadOnly)
     CHECK(library);
     CHECK(compute(gpu,queue,library));
     CHECK(raster(gpu,queue,library));
-    puts("RX PASS app-local Metal compute and render on Radeon");
+    printf("RX PASS %s Metal compute and render on Radeon\n",systemDevice?"system":"app-local");
     return true;
 }
 
 int main(int argc,const char **argv)
 {
     setvbuf(stdout,nullptr,_IOLBF,0);
-    if (argc!=1 && !(argc==2 && !strcmp(argv[1],"--load-only"))) return 64;
+    bool loadOnly=argc==2 && !strcmp(argv[1],"--load-only");
+    bool systemDevice=argc==2 && !strcmp(argv[1],"--system");
+    if (argc!=1 && !loadOnly && !systemDevice) return 64;
     @autoreleasepool {
         @try {
-            return run(argc==2)?0:1;
+            return run(loadOnly,systemDevice)?0:1;
         } @catch (NSException *exc) {
             fprintf(stderr,"RX Metal exception %s\n",exc.name.UTF8String);
             return 2;
