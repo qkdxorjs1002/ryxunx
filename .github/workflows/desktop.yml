@@ -6,6 +6,11 @@ on:
     paths:
       - 'mac/Check-Desktop.command'
       - 'mac/desktop.js'
+      - 'hosted/probe.m'
+      - 'hosted/probe.plist'
+      - 'hosted/venus_client.c'
+      - 'xnu/ryxunx_venus.h'
+      - 'linux/rx_venus.h'
       - '.github/workflows/desktop.yml'
 permissions:
   contents: read
@@ -21,3 +26,19 @@ jobs:
         run: |
           /bin/bash -n mac/Check-Desktop.command
           /bin/bash mac/Check-Desktop.command --ci
+      - name: Link the recovery diagnostic against the Intel SDK
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          bash tools/fetch.sh
+          out="$RUNNER_TEMP/rxprobe"
+          xcrun clang -arch x86_64 -mmacosx-version-min=13 -Werror -Wall -Wextra \
+            -std=c11 -fno-objc-arc -fno-modules -Iupstream/gpu/xnu-drm -Ilinux -Ixnu \
+            hosted/probe.m hosted/venus_client.c -framework CoreGraphics -framework CoreWLAN \
+            -framework IOKit -framework CoreBluetooth -framework Metal -framework Foundation \
+            -Wl,-sectcreate,__TEXT,__info_plist,hosted/probe.plist -o "$out"
+          lipo -verify_arch x86_64 "$out"
+          "$out" metal
+          rc=0
+          "$out" venus || rc=$?
+          test "$rc" = 2

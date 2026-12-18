@@ -209,7 +209,13 @@ class Session(unittest.TestCase):
             image.report("tahoe-hosted",path)
             self.assertIn("early boot only",out.getvalue())
             self.assertIn("PENDING",out.getvalue())
-            for bad in (bootlog()+"panic(cpu 0 caller ...)\n",bootlog().replace("root: disk2s4","root: disk1s4"),
+            crash = ("[   52.123] xnu: com.apple.xpc.launchd|date (system/com.apple.WindowServer [139]) "
+                     "<Notice>: exited due to SIGABRT | sent by WindowServer[139]\n")
+            failed = bootlog().replace("RX END hosted system observation",crash*2+"RX END hosted system observation")
+            self.assertEqual(hosted_observations(failed,"tahoe-hosted")["windowserver_crashes"],2)
+            self.assertEqual(hosted_observations(failed.replace("SIGABRT","SIGTERM"),
+                                                 "tahoe-hosted")["windowserver_crashes"],0)
+            for bad in (failed,bootlog()+"panic(cpu 0 caller ...)\n",bootlog().replace("root: disk2s4","root: disk1s4"),
                         bootlog().replace("is engaged.","is disabled."),bootlog().replace("on-disk", "missing"),
                         bootlog().replace("startingInNormalOS=YES","startingInNormalOS=NO")):
                 path.write_text(bad)

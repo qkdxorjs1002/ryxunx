@@ -13,6 +13,8 @@
 #include "probe_api.h"
 #endif
 
+extern int rx_probe_venus(void);
+
 static int graphics(void)
 {
     id<MTLDevice> gpu=MTLCreateSystemDefaultDevice();
@@ -110,6 +112,7 @@ int main(int argc,char **argv)
     @autoreleasepool {
         int rc=64;
         if (!strcmp(argv[1],"metal")) rc=graphics();
+        if (!strcmp(argv[1],"venus")) rc=rx_probe_venus();
         if (!strcmp(argv[1],"wifi")) rc=wireless();
         if (!strcmp(argv[1],"pointer")) rc=pointer();
         if (!strcmp(argv[1],"ble")) rc=bluetooth();

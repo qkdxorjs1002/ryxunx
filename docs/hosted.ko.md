@@ -127,12 +127,16 @@ mkdir -m 700 /tmp/rxlab && cd /tmp/rxlab &&
 ```sh
 ./rxprobe wifi
 ./rxprobe metal
+./rxprobe venus
 ./rxprobe ble
 ./rxprobe pointer
 ```
 
 CoreWLAN은 `en1`의 전원과 현재 채널을 읽습니다. 채널 0일 때는 연결을 확인할 수 없습니다.
 Metal은 기본 장치가 있을 때만 명령 큐에서 버퍼를 세 번 채운 뒤 양쪽 경계를 포함한 모든 바이트를 대조합니다.
+Venus는 `--venus`를 함께 선택한 경우에만 사용할 수 있습니다. 일반 프로세스에서
+XnuDrm 서비스를 세 차례 새로 열고 장치 기능, 프로토콜과 컨텍스트를 확인한 뒤 닫습니다.
+명령 제출이나 Metal 장치 검색 결과와 구분합니다.
 CoreBluetooth는 중앙 관리자 콜백과 상태를 함께 보고합니다. 상태 5가 전원 켜짐입니다.
 상태 2는 BLE 중앙 역할을 사용할 수 없다는 뜻입니다. 복구판에서만 `--uart-profile`을
 추가해 상위 Intel 포크의 MacBookPro16,2 가상 UART 구성을 비교할 수 있습니다.
@@ -161,6 +165,8 @@ $trial = 'trial.abcdefgh'
 세션이 끝나면 사라집니다. 커널이 멈춰도 로그인 셸은 열지 않습니다.
 
 `--venus`는 이 PC에서 준비한 Vulkan ICD와 virtio GPU 전송을 사용합니다.
+화면은 별도의 KMS 장치가 표시합니다. 가상 GPU는 렌더링용으로 연결하며 실제 PC의
+Radeon 890M은 내장 GPU입니다. 가상 렌더 슬롯 번호로 물리 장치 수를 판단하지 마세요.
 컨텍스트 생성, 개별 셰이더 계산, Metal 앱의 렌더링과 최종 표시를 별도로 검사합니다.
 `AppleGPUWrangler`나 `XnuDrm`이 올라왔다는 기록만으로 Metal 가속을 판정하지 않습니다.
 

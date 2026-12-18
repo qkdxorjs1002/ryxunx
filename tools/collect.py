@@ -484,6 +484,8 @@ def summary(doc):
             lines.append("  연속으로 확인한 부팅 단계  " + boot["chain"])
             if boot["failure"]:
                 lines.append("  다음 확인 지점  " + boot["failure"])
+            if boot.get("windowserver_crashes"):
+                lines.append(f"  WindowServer가 비정상 종료됐습니다. 종료 횟수 {boot['windowserver_crashes']}회")
             if boot.get("power_sequence"):
                 lines.append("  전원 전환 확인  배터리 → 충전 → 배터리")
             if boot.get("touch_sequence"):

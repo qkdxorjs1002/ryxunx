@@ -17,7 +17,13 @@ def framework(name: str, version: str = "A") -> str:
 
 # The only imports the probe may use. No SDK text or implementation is shipped.
 INTERFACES = {
-    "/usr/lib/libSystem.B.dylib": ("dyld_stub_binder", "_printf", "_puts", "_strcmp"),
+    "/usr/lib/libSystem.B.dylib": ("dyld_stub_binder", "_printf", "_puts", "_strcmp",
+                                  "_mach_task_self_", "___bzero",
+                                  "___stack_chk_fail", "___stack_chk_guard"),
+    framework("IOKit"): (
+        "_IOServiceOpen", "_IOServiceClose", "_IOObjectRelease",
+        "_IOServiceMatching", "_IOServiceGetMatchingService", "_IOConnectCallScalarMethod",
+    ),
     "/usr/lib/libobjc.A.dylib": (
         "__objc_empty_cache", "_objc_alloc", "_objc_autoreleasePoolPop",
         "_objc_autoreleasePoolPush", "_objc_msgSend",
@@ -53,10 +59,11 @@ def imports(directory: Path) -> list[Path]:
     return result
 
 
-def build(out: Path) -> str:
+def build(out: Path, drm: Path = SOURCE.parent / "upstream/gpu/xnu-drm") -> str:
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         work = Path(tmp)
         obj = work / "probe.o"
+        client = work / "client.o"
         app = work / "rxprobe"
         subprocess.run([
             "clang-19", "--target=x86_64-apple-macos13", "-Oz", "-std=c11",
@@ -64,9 +71,16 @@ def build(out: Path) -> str:
             "-nostdinc", "-c", SOURCE / "probe.m", "-o", obj,
         ], check=True)
         subprocess.run([
+            "clang-19", "--target=x86_64-apple-macos13", "-Oz", "-std=c11",
+            "-Wall", "-Wextra", "-Werror", "-ffreestanding", "-nostdlibinc",
+            "-I", drm,
+            "-I", SOURCE.parent / "linux", "-I", SOURCE.parent / "xnu",
+            "-c", SOURCE / "venus_client.c", "-o", client,
+        ], check=True)
+        subprocess.run([
             "ld64.lld-19", "-arch", "x86_64", "-platform_version", "macos",
             "13.0", "26.5", "-adhoc_codesign", "-sectcreate", "__TEXT",
-            "__info_plist", SOURCE / "probe.plist", "-o", app, obj, *imports(work),
+            "__info_plist", SOURCE / "probe.plist", "-o", app, obj, client, *imports(work),
         ], check=True)
         blob = app.read_bytes()
         if blob[:8] != bytes.fromhex("cffaedfe07000001"):
@@ -79,6 +93,6 @@ def build(out: Path) -> str:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("usage: python3 -m hosted.probe_build NEW_DIRECTORY")
-    print("RX BUILT recovery rxprobe SHA256", build(Path(sys.argv[1])))
+    if len(sys.argv) not in (2, 3):
+        sys.exit("usage: python3 -m hosted.probe_build NEW_DIRECTORY [DRM_INCLUDE_DIR]")
+    print("RX BUILT recovery rxprobe SHA256", build(*map(Path, sys.argv[1:])))

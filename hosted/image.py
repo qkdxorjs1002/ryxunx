@@ -161,6 +161,7 @@ def report(mode, log):
     if boot.get("att_peer"):
         print("RX VERIFIED virtual ATT peer replied, notified, disconnected")
     check(not ({"fault", "panic", "lock_leak"} & set(events)), "hosted kernel stopped on a fault")
+    check(not boot.get("windowserver_crashes"), "WindowServer crashed after launch")
     check(boot["failure"] is None, "missing ordered boot stage: "+str(boot["failure"]))
     check({"linux","fki","vstart","darwin","i386"} <= set(events), "incomplete AMD handoff")
     if mode in ("hosted-kc","hosted-recovery","tahoe-hosted"):

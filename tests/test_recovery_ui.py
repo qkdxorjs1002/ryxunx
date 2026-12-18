@@ -22,6 +22,9 @@ Language Chooser[130]: show choice window
 
 
 class Scope(unittest.TestCase):
+    def test_stop_input_after_compositor_fault(self):
+        self.assertFalse(ui.allowed(GOOD+b"(system/com.apple.WindowServer [90]) <Notice>: exited due to SIGABRT"))
+
     def test_rejoin_requires_two_associations_and_two_exchanges(self):
         from tools.events import _wifi_rejoined
         channel = "[  1.00] xnu: XnuWiFi: "
@@ -140,11 +143,11 @@ class Display(unittest.TestCase):
                     self.assertEqual(len(kwargs["events"]),2)
                     for e in kwargs["events"]:
                         self.assertEqual(e["type"], "rel")
-                        self.assertEqual(e["data"]["value"], -12 if attached else 12)
+                        self.assertEqual(e["data"]["value"], 12 if attached else -12)
             monitor.run.side_effect = respond
             still = self.panel(x=124,y=122)
             with patch.object(ui.time,"sleep"):
-                selected = Mock(side_effect=[self.panel(),still])
+                selected = Mock(side_effect=[self.panel(x=205,y=201),still])
                 frame,ok=ui.usb_hotplug(root,monitor,still,selected,lambda:True)
                 self.assertIs(frame,still)
                 self.assertTrue(ok)

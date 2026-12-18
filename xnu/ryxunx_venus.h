@@ -57,10 +57,14 @@ static inline RX_VENUS_CODE int rx_venus_exchange(rx_venus_send send, struct rx_
     long n=send(request,total,reply,sizeof(*reply));
     if (n<0) return n < -4095 ? -5 : (int)n;
     const struct xnudrm_hdr *r=&reply->header;
+    /* IOServiceOpen owns the per-process client and XnuDrm writes its ID
+     * into the first GETPARAM. Only that reply may introduce the ID.
+     * The kernel transport still obtains it exclusively via OPEN. */
+    int assign = !client && op==XNUDRM_IOCTL && nr==RX_VENUS_PARAM && s->calls==1;
     if ((unsigned long)n < sizeof(*r) || (unsigned long)n>sizeof(*reply) ||
         r->magic!=XNUDRM_MAGIC || r->op!=op || r->RX_VENUS_RESERVED || r->status>0 || r->status< -4095 ||
         r->payload_len!=(unsigned long)n-sizeof(*r) ||
-        (op!=XNUDRM_OPEN && client!=r->client)) return -71;
+        (op!=XNUDRM_OPEN && !assign && client!=r->client)) return -71;
     if (r->status<0) return r->status;
     if ((unsigned long)n!=total || r->arg0!=nr || r->arg1 || !r->client) return -71;
     return 0;
@@ -79,6 +83,7 @@ static inline RX_VENUS_CODE int rx_venus_query(rx_venus_send send, struct rx_ven
         p->reserved=0;
         rc=rx_venus_exchange(send,s,req,rep,client,XNUDRM_IOCTL,RX_VENUS_PARAM,sizeof(*p));
         if (rc) return rc;
+        if (!client) client=rep->header.client;
         const struct rx_venus_param *q=&rep->payload.query;
         if (q->param!=i || q->value!=16 || q->reserved) return -71;
         if (i==7) s->capsets=q->out;

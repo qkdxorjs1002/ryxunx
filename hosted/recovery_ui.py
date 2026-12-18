@@ -7,6 +7,7 @@ tests. Never press Return, accept a dialog, or run on an installed disk.
 import re
 import sys
 import time
+from tools.events import WINDOWSERVER_FAULT
 
 
 def status(kind):
@@ -118,7 +119,9 @@ def usb_hotplug(root, monitor, after, selected, active):
             if (ids>original and len(ids)==2 and current in ids-original and
                     b"input: QEMU QEMU USB Mouse" in log.read_bytes()[pos:]):
                 time.sleep(.5)
-                new_cursor = shift(-12)
+                # Relative acceleration can push a newly enumerated mouse
+                # beyond the top-left edge. Move into the empty area first.
+                new_cursor = shift(12)
                 break
     finally:
         pos = log.stat().st_size
@@ -132,8 +135,8 @@ def usb_hotplug(root, monitor, after, selected, active):
             time.sleep(.5)
             if new_cursor is None:
                 break
-            restored = shift(12)
-            matched = pointer_move(new_cursor,after) and pointer_move(new_cursor,restored)
+            restored = shift(-12)
+            matched = pointer_move(after,new_cursor) and pointer_move(restored,new_cursor)
             return restored,matched
     return selected(0,3),False
 
@@ -160,7 +163,8 @@ def allowed(log):
             b"Successfully spawned WindowServer[" in log and
             b"unambiguous mouse: 1, unambiguous keyboard: 1" in log and
             re.search(rb"Language Chooser\[\d+\]: show choice window",log) is not None and
-            not any(s in log for s in (b"panic(cpu",b"XNU's run ended",b"startingInNormalOS=YES")))
+        not re.search(WINDOWSERVER_FAULT.encode("ascii"),log) and
+        not any(s in log for s in (b"panic(cpu",b"XNU's run ended",b"startingInNormalOS=YES")))
 
 
 def exercise(proc,root,monitor):

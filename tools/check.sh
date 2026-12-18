@@ -28,6 +28,10 @@ cc -std=gnu11 -Wall -Wextra -Werror -O2 hosted/digitizer_test.c -o "$OUT/digitiz
 "$OUT/digitizer-test"
 cc -std=gnu11 -Wall -Wextra -Werror -O2 hosted/hci_test.c -o "$OUT/hci-test"
 "$OUT/hci-test"
+cc -std=c11 -Wall -Wextra -Werror -O2 -Iupstream/gpu/xnu-drm -Ilinux -Ixnu \
+    hosted/venus_client_test.c -o "$OUT/venus-client-test"
+"$OUT/venus-client-test" >"$OUT/venus-client-test.log"
+grep -F 'RX PASS user-client' "$OUT/venus-client-test.log"
 cc -std=gnu11 -Wall -Wextra -Werror -O2 vm/att_test.c -o "$OUT/att-peer-test"
 "$OUT/att-peer-test"
 cc -std=gnu11 -Wall -Wextra -Werror -O2 -fsyntax-only hosted/power_button.c

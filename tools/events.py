@@ -333,6 +333,8 @@ def classify(data):
 # not attestation. No user data, device IDs or paths leave this function.
 _TS = r"^\[\s*\d{1,9}\.\d{1,9}\]\s+"
 _XNU = _TS+r"xnu: "
+WINDOWSERVER_FAULT = (r"\(system/com\.apple\.WindowServer \[\d+\]\).{0,128}exited due to "
+                      r"SIG(?:ABRT|BUS|SEGV|ILL|FPE|TRAP)\b")
 _MODE = re.compile(r"^RX BOOT (hosted-kernel|hosted-kc|hosted-recovery|tahoe-hosted|tahoe-bridge) AMD cpus=24$", re.M)
 
 
@@ -413,6 +415,10 @@ def hosted_observations(data, mode):
         result["normal"] = bool(re.search(_XNU+r"ACMTRM: .*startingInBaseSystem=NO startingInNormalOS=YES\b",data,re.M))
         result["windowserver_spawn"] = bool(result["chain"]=="windowserver" or (result["chain"]=="startup" and re.search(
             _XNU+r".{0,192}com\.apple\.xpc\.launchd\|.*Successfully spawned WindowServer\[",data[pos:],re.M)))
+        result["windowserver_crashes"] = len(re.findall(
+            _XNU+r".{0,192}com\.apple\.xpc\.launchd\|.{0,192}"+WINDOWSERVER_FAULT,data,re.M))
+        if result["windowserver_crashes"] and not result["failure"]:
+            result["failure"]="windowserver_crash"
         result["lan_echo"] = bool(result["overlay"] and re.search(
             _TS+r"xnu86: XNU's Ethernet: [1-9]\d* frames out, [1-9]\d* in$", data, re.M) and
             "\nRX VERIFIED hosted Ethernet ARP response\nRX VERIFIED hosted Ethernet ICMP replies=3\n" in data)
@@ -437,6 +443,7 @@ def hosted_observations(data, mode):
             and "RX FAIL virtual Battery Service" not in data)
         if not system:
             result["recovery_input"] = bool(result["overlay"] and result["windowserver_spawn"] and
+                not result["windowserver_crashes"] and
                 not result["normal"] and
                 re.search(_XNU+r".{0,192}Language Chooser\[\d+\]: show choice window$",data[pos:],re.M) and
                 "\nRX VERIFIED language panel hosted recovery\nRX VERIFIED arrow keys hosted recovery\n"

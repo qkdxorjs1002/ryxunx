@@ -27,6 +27,7 @@ video=VGA,vgamem_mb=32,edid=on,romfile=
 xres=2560
 yres=1600
 secondary=()
+render=()
 cmdline='console=ttyS0,115200 oops=panic panic=1 loglevel=7 log_buf_len=4M'
 mkdir -p "$work/modules" "$stage"/{bin,sbin,dev,sys,proc,run,tmp}
 cp "$(command -v busybox)" "$stage/bin/busybox"
@@ -82,7 +83,7 @@ if [[ $mode == tahoe-hosted || $mode == hosted-recovery ]]; then
         python3 -c 'import secrets; print(secrets.token_hex(10))' >"$stage/wlan-pass"
         if [[ ${RX_FRAMEWORK_TEST:-0} == 1 ]]; then
             mkdir -p "$stage/opt"
-            python3 -m hosted.probe_build "$stage/opt/diagnostics"
+            python3 -m hosted.probe_build "$stage/opt/diagnostics" "$work/modules/gpu/xnu-drm"
         fi
         if [[ ${RX_UART_PROFILE:-0} == 1 ]]; then
             touch "$stage/uart-profile"
@@ -99,18 +100,20 @@ if [[ $mode == tahoe-hosted || $mode == hosted-recovery ]]; then
         hosted/hci.c -o "$stage/bluetooth"
     cc -std=gnu11 -Wall -Wextra -Werror -O2 -static -isystem "$ROOT/usr/include" \
         vm/ble_peer.c -o "$stage/ble-peer"
-    driver=bochs
+    extra=()
     if [[ ${RX_HOSTED_VENUS:-0} == 1 ]]; then
         : "${VK_DRIVER_FILES:?Radeon Vulkan ICD required}"
         machine+=,memory-backend=mem
         memory=(-object memory-backend-memfd,id=mem,size=6144M,share=on)
         display=gtk,gl=on,zoom-to-fit=on
-        video=virtio-vga-gl,hostmem=512M,blob=on,venus=on,romfile=
-        driver=virtio_gpu
+        # KMS owns the panel and mirror. A GL scanout has no CPU surface
+        # for QMP to read, so provide Venus on a separate non-VGA device.
+        # Retain its GL context even when both KMS heads are active.
+        render=(-device virtio-gpu-gl-pci,id=rx-render,hostmem=512M,blob=on,venus=on,romfile=)
+        extra+=(virtio_gpu)
         cc -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -O2 -static -isystem "$ROOT/usr/include" \
             "$work/modules/gpu/xnu-drm/xnudrmd.c" -o "$stage/xnudrmd"
     fi
-    extra=()
     if [[ ${RX_RIGHT_UP:-0} == 1 ]]; then
         xres=1600
         yres=2560
@@ -118,10 +121,9 @@ if [[ $mode == tahoe-hosted || $mode == hosted-recovery ]]; then
     fi
     if [[ ${RX_MIRROR:-0} == 1 ]]; then
         touch "$stage/mirror"
-        extra+=(bochs)
         secondary=(-device bochs-display,id=rx-secondary,edid=on,xres=1920,yres=1080,refresh_rate=60000,romfile=)
     fi
-    bash hosted/drivers.sh "$stage" nvme "$driver" xhci_pci usbhid hid_generic evdev ac battery button \
+    bash hosted/drivers.sh "$stage" nvme bochs xhci_pci usbhid hid_generic evdev ac battery button \
         virtio_pci virtio_input e1000e bridge mac80211_hwsim algif_hash algif_skcipher cmac \
         ecb ccm aes_generic hci_vhci "${extra[@]}"
     ln -s "$ROOT/usr/include/libdrm" "$work/drm"
@@ -161,7 +163,7 @@ timeout --kill-after=5 "$limit" "${runner[@]}" qemu-system-x86_64 -nodefaults -n
   -drive "if=pflash,format=raw,readonly=on,file=$ovmf/OVMF_CODE_4M.fd" \
   -drive "if=pflash,format=raw,file=$work/vars.fd" -L "$ROOT/usr/share/qemu" \
   -name "$title" -display "$display" \
-  -device "$video,xres=$xres,yres=$yres" "${secondary[@]}" \
+  -device "$video,xres=$xres,yres=$yres" "${secondary[@]}" "${render[@]}" \
   -monitor none -serial stdio -no-reboot -nic none "${storage[@]}" \
   -kernel "$ROOT/boot/vmlinuz-$KVER" -initrd "$work/root.gz" \
   -append "$cmdline" \

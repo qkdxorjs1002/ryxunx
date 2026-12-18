@@ -94,7 +94,11 @@ if test "$mode" = tahoe-hosted || test "$mode" = hosted-recovery; then
         drm_pid=$!
         timeout 6 sh -c 'until grep -Fq "xnudrmd: serving /dev/dri/renderD128" /run/render-log; do
             kill -0 "$1" || exit 1; sleep .1; done' sh "$drm_pid"
-        set -- "$@" gpu_model=Radeon-890M-Venus gpu_drm=1
+        # The panel is serviced by KMS. Use the separate render slot
+        # until a user-mode driver can actually present Metal surfaces.
+        # A Venus context alone is insufficient to publish a DisplayPipe.
+        set -- "$@" gpu_dgpu_model=Radeon-890M-Venus gpu_drm=1
+        echo 'RX GPU role=render display=framebuffer'
         echo 'RX VERIFIED hosted Venus transport ready'
     fi
     duration=$((seconds + 20))
