@@ -77,9 +77,15 @@ common=(-arch x86_64 -mmacosx-version-min=26.0 -isysroot "$sdk" -O2 -I"$bridge")
 xcrun clang "${common[@]}" -std=gnu11 -I"$work/wire" -I"$gpu/xnu-drm" \
     -c "$work/wire/client.c" -o "$work/client.o"
 if [[ ${RX_TRANSPORT:-iokit} == iokit ]]; then
-    nm -u "$work/client.o" >"$work/imports"
-    grep -q ' _IOServiceOpen$' "$work/imports"
-    if grep -Eq ' _(connect|socket|getaddrinfo)$' "$work/imports"; then exit 1; fi
+    # Darwin nm -u can emit a bare symbol. Compare complete names.
+    xcrun nm -uj "$work/client.o" >"$work/imports"
+    grep -Fxq '_IOServiceOpen' "$work/imports" ||
+        { echo 'error: missing IOKit client entry point' >&2; exit 1; }
+    if grep -Eq '^_(connect|socket|getaddrinfo)$' "$work/imports"; then
+        echo 'error: unexpected network transport in IOKit object' >&2
+        exit 1
+    fi
+    echo 'RX VERIFIED IOKit device opener without network discovery'
 fi
 cp "$work/frontend/Info.plist" "$bundle/Contents/"
 xcrun clang++ "${common[@]}" -std=c++20 -fobjc-arc -fblocks -bundle \
