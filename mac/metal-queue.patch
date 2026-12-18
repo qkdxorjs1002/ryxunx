@@ -1,0 +1,133 @@
+--- a/XnuCpuMetalPlugin.mm
++++ b/XnuCpuMetalPlugin.mm
+@@ -1563,4 +1563,5 @@
+     id _device;
+     id _queue;
++    dispatch_semaphore_t _rxPermit;
+     NSMutableArray<MTLCommandBufferHandler> *_scheduledHandlers;
+     NSMutableArray<MTLCommandBufferHandler> *_completedHandlers;
+@@ -2309,5 +2310,19 @@
+     return self;
+ }
+-- (void)dealloc { if (_handle) { xm2v_command_buffer_release(_handle); _handle = nullptr; } }
++// The explicit wait and the completion block can race. Release the queue
++// capacity once, before handlers that may start another frame on this queue.
++- (void)rxCompleteSubmission {
++    dispatch_semaphore_t permit;
++    @synchronized(self) {
++        permit = _rxPermit;
++        _rxPermit = nil;
++    }
++    if (permit) dispatch_semaphore_signal(permit);
++}
++- (void)dealloc {
++    if (_handle) { xm2v_command_buffer_release(_handle); _handle = nullptr; }
++    // A buffer released before commit still owns a permit.
++    if (_rxPermit) dispatch_semaphore_signal(_rxPermit);
++}
+ - (void)retainResource:(id)obj {
+     if (!obj) return;
+@@ -2361,4 +2376,22 @@
+     }
+ }
++- (void)presentDrawable:(id<MTLDrawable>)image {
++    if (!image) return;
++    [self addScheduledHandler:^(id<MTLCommandBuffer>) {
++        [image present];
++    }];
++}
++- (void)presentDrawable:(id<MTLDrawable>)image atTime:(CFTimeInterval)time {
++    if (!image) return;
++    [self addScheduledHandler:^(id<MTLCommandBuffer>) {
++        [image presentAtTime:time];
++    }];
++}
++- (void)presentDrawable:(id<MTLDrawable>)image afterMinimumDuration:(CFTimeInterval)seconds {
++    if (!image) return;
++    [self addScheduledHandler:^(id<MTLCommandBuffer>) {
++        [image presentAfterMinimumDuration:seconds];
++    }];
++}
+ - (void)addCompletedHandler:(MTLCommandBufferHandler)block {
+     if (!block) return;
+@@ -2456,5 +2489,5 @@
+         nRet = _retainedResources.count;
+         if (nRet) retSnapshot = [_retainedResources copy];
+-        needsWait = (nSched || nComp || nDirty || nRet);
++        needsWait = (_rxPermit || nSched || nComp || nDirty || nRet);
+     }
+     for (id res in retSnapshot) {
+@@ -2494,4 +2527,5 @@
+             }
+             [self _flushIOSurfacesOnce];
++            [self rxCompleteSubmission];
+             [self _fireHandlersOnce];
+             [self _releaseRetainedResourcesOnce];
+@@ -2523,4 +2557,5 @@
+     if (_handle) xm2v_command_buffer_wait_until_completed(_handle, 0);
+     [self _flushIOSurfacesOnce];
++    [self rxCompleteSubmission];
+     [self _fireHandlersOnce];
+     [self _releaseRetainedResourcesOnce];
+@@ -2655,11 +2690,18 @@
+     dispatch_queue_t _submissionQueue;
+     dispatch_queue_t _completionQueue;
++    dispatch_semaphore_t _rxCapacity;
+ }
+-- (instancetype)initWithHandle:(Xm2vQueue *)h device:(id)dev;
++- (instancetype)initWithHandle:(Xm2vQueue *)h device:(id)dev capacity:(dispatch_semaphore_t)capacity;
+ @end
+ 
+ @implementation XcmQueue
+-- (instancetype)initWithHandle:(Xm2vQueue *)h device:(id)dev {
+-    if ((self = [super init])) { _handle = h; _device = dev; _gpuPriority = 1; _bgGpuPriority = 2; }
++- (instancetype)initWithHandle:(Xm2vQueue *)h device:(id)dev capacity:(dispatch_semaphore_t)capacity {
++    if ((self = [super init])) {
++        _handle = h;
++        _device = dev;
++        _gpuPriority = 1;
++        _bgGpuPriority = 2;
++        _rxCapacity = capacity;
++    }
+     return self;
+ }
+@@ -2677,6 +2719,15 @@
+ - (id<MTLCommandBuffer>)commandBuffer {
+     if (!_handle) return nil;
+-    Xm2vCommandBuffer *cb = xm2v_command_buffer_new(_handle);
+-    return cb ? (id<MTLCommandBuffer>)[[XcmCommandBuffer alloc] initWithHandle:cb device:_device queue:self] : nil;
++    dispatch_semaphore_wait(_rxCapacity, DISPATCH_TIME_FOREVER);
++    Xm2vCommandBuffer *cb = xm2v_command_buffer_new(_handle);
++    XcmCommandBuffer *object = cb
++        ? [[XcmCommandBuffer alloc] initWithHandle:cb device:_device queue:self] : nil;
++    if (!object) {
++        if (cb) xm2v_command_buffer_release(cb);
++        dispatch_semaphore_signal(_rxCapacity);
++        return nil;
++    }
++    object->_rxPermit = _rxCapacity;
++    return (id<MTLCommandBuffer>)object;
+ }
+ - (id<MTLCommandBuffer>)commandBufferWithUnretainedReferences { return [self commandBuffer]; }
+@@ -2830,10 +2881,15 @@
+ 
+ static id xcmDev_newCommandQueue(id self, SEL) {
+-    if (!gXm2vDevice) return nil;
+-    Xm2vQueue *q = xm2v_queue_new(gXm2vDevice);
+-    return q ? [[XcmQueue alloc] initWithHandle:q device:self] : nil;
+-}
+-static id xcmDev_newCommandQueueMax(id self, SEL, NSUInteger) {
+-    return xcmDev_newCommandQueue(self, nullptr);
++    return xcmDev_newCommandQueueMax(self, nullptr, 64);
++}
++static id xcmDev_newCommandQueueMax(id self, SEL, NSUInteger limit) {
++    if (!gXm2vDevice || !limit || limit > (NSUInteger)LONG_MAX) return nil;
++    dispatch_semaphore_t capacity = dispatch_semaphore_create((long)limit);
++    if (!capacity) return nil;
++    Xm2vQueue *q = xm2v_queue_new(gXm2vDevice);
++    if (!q) return nil;
++    XcmQueue *queue = [[XcmQueue alloc] initWithHandle:q device:self capacity:capacity];
++    if (!queue) xm2v_queue_release(q);
++    return queue;
+ }
+ static id xcmDev_newBufferLen(id self, SEL, NSUInteger length, MTLResourceOptions opts) {

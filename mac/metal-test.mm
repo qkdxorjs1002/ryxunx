@@ -5,6 +5,8 @@
 #import <IOKit/IOKitLib.h>
 #import <Metal/Metal.h>
 #include <dlfcn.h>
+#include <atomic>
+#include <memory>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,9 +19,21 @@
 static bool complete(id<MTLCommandBuffer> cb)
 {
     CHECK(cb);
+    // Require exactly one scheduled callback followed by one completion.
+    // Own the counter independently of this stack, even on a broken driver.
+    auto phase=std::make_shared<std::atomic<unsigned>>(0);
+    [cb addScheduledHandler:^(id<MTLCommandBuffer>) {
+        unsigned expected=0;
+        if (!phase->compare_exchange_strong(expected,1)) phase->store(3);
+    }];
+    [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
+        unsigned expected=1;
+        if (!phase->compare_exchange_strong(expected,2)) phase->store(3);
+    }];
     [cb commit];
     [cb waitUntilCompleted];
     CHECK(cb.status == MTLCommandBufferStatusCompleted);
+    CHECK(phase->load()==2);
     return true;
 }
 
@@ -96,9 +110,15 @@ static bool show(NSData *bytes)
     [window makeKeyAndOrderFront:nil];
     [NSApp activate];
     [window display];
-    NSDate *end=[NSDate dateWithTimeIntervalSinceNow:18];
-    while (window.isVisible && end.timeIntervalSinceNow>0) {
+    // Leave time for a delayed first AppKit frame without lifting this window
+    // over Setup Assistant or a locked session. Check visibility externally.
+    NSDate *end=[NSDate dateWithTimeIntervalSinceNow:90];
+    NSDate *shown=nil;
+    while (window.isVisible && end.timeIntervalSinceNow>0 &&
+           (!shown || shown.timeIntervalSinceNow>0)) {
         @autoreleasepool {
+            if (!shown && (window.occlusionState & NSWindowOcclusionStateVisible))
+                shown=[NSDate dateWithTimeIntervalSinceNow:30];
             NSEvent *event=[NSApp nextEventMatchingMask:NSEventMaskAny
                 untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05] inMode:NSDefaultRunLoopMode dequeue:YES];
             if (event) [NSApp sendEvent:event];
@@ -188,7 +208,7 @@ static bool run(bool loadOnly,bool systemDevice)
         CHECK([gpu.name containsString:@"Radeon"] && [gpu.name containsString:@"890M"]);
     }
     printf("RX Metal %s device opened on Radeon 890M\n",systemDevice?"system":"app");
-    id<MTLCommandQueue> queue=[gpu newCommandQueue];
+    id<MTLCommandQueue> queue=[gpu newCommandQueueWithMaxCommandBufferCount:2];
     CHECK(queue);
     NSData *input=[NSData dataWithContentsOfFile:[folder stringByAppendingPathComponent:@"panel.metallib"]];
     CHECK(input.length>0 && input.length<(1u<<20));

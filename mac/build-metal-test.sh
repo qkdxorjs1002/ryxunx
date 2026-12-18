@@ -23,6 +23,7 @@ cp -R "$src/xnu-cpu-metal-bundle" "$work/frontend"
 cp -R "$gpu/xnu-m2v-remote" "$work/wire"
 # One status/changed-page consumer per command buffer for both transports.
 patch -f -s -p1 -F0 -d "$work/wire" <host/m2v-wait.patch
+patch -f -s -p1 -F0 -d "$work/frontend" <mac/metal-queue.patch
 # Do not silently return zero for unknown Objective-C selectors. Only the
 # methods implemented by this exact upstream driver may pass a test.
 python3 - "$work" <<'PY'
@@ -74,6 +75,7 @@ elif mode=="cable":
 else:
     raise SystemExit("Unknown Metal test transport")
 PY
+TMPDIR="$work" /bin/bash mac/test-metal-queue.sh "$work/frontend" "$bridge" "$sdk"
 python3 "$work/wire/gen.py" "$bridge/xnu_m2v.h" >/dev/null
 common=(-arch x86_64 -mmacosx-version-min=26.0 -isysroot "$sdk" -O2 -I"$bridge")
 xcrun clang "${common[@]}" -std=gnu11 -I"$work/wire" -I"$gpu/xnu-drm" \
