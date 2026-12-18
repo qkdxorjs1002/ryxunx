@@ -21,6 +21,8 @@ bridge="$src/xnu-m2v-bridge/include"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 cp -R "$src/xnu-cpu-metal-bundle" "$work/frontend"
 cp -R "$gpu/xnu-m2v-remote" "$work/wire"
+# One status/changed-page consumer per command buffer for both transports.
+patch -f -s -p1 -F0 -d "$work/wire" <host/m2v-wait.patch
 # Do not silently return zero for unknown Objective-C selectors. Only the
 # methods implemented by this exact upstream driver may pass a test.
 python3 - "$work" <<'PY'

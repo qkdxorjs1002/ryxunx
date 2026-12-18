@@ -1,0 +1,15 @@
+--- a/server.c
++++ b/server.c
+@@ -127,5 +127,11 @@
+     uint8_t *out = 0; size_t n = 0, cap = 0;
+     pthread_mutex_lock(&buf_mu);
+-    for (uint64_t i = 0; i < nb; i++) { if (!bufs[i]->released && (waited || head[0] >= 4)) changed_pages(ids[i], bufs[i], &out, &n, &cap); sbuf_unref(bufs[i]); }
++    // A timed-out wait cannot consume a delta or read a running GPU's buffer.
++    (void)waited;
++    for (uint64_t i = 0; i < nb; i++) {
++        if (!bufs[i]->released && head[0] == 4)
++            changed_pages(ids[i], bufs[i], &out, &n, &cap);
++        sbuf_unref(bufs[i]);
++    }
+     pthread_mutex_unlock(&buf_mu);
+     answer2(req, head, 16 + ((head[1] + 7) & ~7ull), out, n);

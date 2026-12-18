@@ -98,6 +98,8 @@ clients() (
     w=$(mktemp -d "$M2V/wire.XXXXXX")
     cp -R "$repo/upstream/gpu/xnu-m2v-remote/." "$w/"
     patch --batch --fuzz=0 -p1 -d "$w" < "$repo/host/m2v-stream.patch"
+    patch --batch --fuzz=0 -p1 -d "$w" < "$repo/host/m2v-wait.patch"
+    patch --batch --fuzz=0 -p1 -d "$w" < "$repo/host/m2v-timeout.patch"
     python3 "$w/gen.py" "$b/include/xnu_m2v.h" >/dev/null
     flags=(-std=gnu11 -O2 -Wall -Wno-discarded-qualifiers -Wno-unused-function -I"$b/include" -I"$w" -pthread)
     cc "${flags[@]}" "$w/server.c" -L"$lib" -Wl,-rpath,"$lib" -lxnu_m2v -o "$M2V/server"

@@ -1,0 +1,175 @@
+--- a/client.c
++++ b/client.c
+@@ -7,4 +7,8 @@
+ // that changed since they were last sent go first. Buffers the GPU may have written come back with the answer to
+ // wait_until_completed.
++#if defined(__linux__) && !defined(_GNU_SOURCE)
++#define _GNU_SOURCE
++#endif
++#include <time.h>
+ #include <arpa/inet.h>
+ #include <errno.h>
+@@ -56,4 +60,5 @@
+     // a command buffer
+     struct xh **ref; uint8_t *refw; uint32_t nref, capref;
++    unsigned joining; // pending waiters have priority over another poll
+     bool committed, final, asked; uint32_t status; char *err;
+ };
+@@ -61,5 +66,5 @@
+ static pthread_mutex_t xr_mu = PTHREAD_MUTEX_INITIALIZER;	// the stream out, the handles
+ static int xr_fd = -1;
+-static bool xr_dead;
++static _Atomic bool xr_dead;
+ static uint8_t *xr_out; static size_t xr_outn; enum { XR_OUT = 1 << 20, XR_ROOM = 1 << 16 };
+ static uint8_t *xr_msg;	// the message being written
+@@ -73,5 +78,6 @@
+ static pthread_mutex_t rp_mu = PTHREAD_MUTEX_INITIALIZER;
+ static struct waiter *rp_waiters;
+-static int xr_nwait;	// answers being waited for
++static _Atomic int xr_nwait;
++static pthread_cond_t rx_reply = PTHREAD_COND_INITIALIZER;
+ struct notify { uint64_t token; Xm2vSharedEventNotifyFn fn; void *ctx; uint64_t value; struct notify *next; };
+ static struct notify *rp_notifies; static uint64_t rp_next_token = 1;
+@@ -81,4 +87,5 @@
+     xr_dead = true;
+     pthread_mutex_lock(&rp_mu);
++    pthread_cond_broadcast(&rx_reply);
+     for (struct waiter *w = rp_waiters; w; w = w->next) { w->done = true; pthread_cond_signal(&w->cv); }
+     pthread_mutex_unlock(&rp_mu);
+@@ -681,17 +688,31 @@
+ // that was asked about: its id may be another's by now.
+ static void xr_took_status_id(uint64_t id, uint64_t serial, uint8_t *d, uint64_t len) {
+-    if (!d || len < 16) return;
+-    uint64_t status, el; memcpy(&status, d, 8); memcpy(&el, d + 8, 8);
++    uint64_t status = 5, el = 0;
++    bool valid = d && len >= 16;
++    if (valid) {
++        memcpy(&status, d, 8);
++        memcpy(&el, d + 8, 8);
++        valid = status <= 5 && el <= 249 && ((el + 7) & ~7ull) <= len - 16;
++    }
++    if (!valid) { status = 5; el = 0; }
+     xr_lock();
+     struct xh *cb = id < xr_ntab ? xr_tab[id] : 0;
+-    if (cb && cb->kind == K_Xm2vCommandBuffer && cb->serial == serial && el <= len - 16) {
+-        cb->asked = false;
+-        if (!cb->final) {
+-            cb->status = (uint32_t)status;
+-            if (status >= 4) cb->final = true;
+-            if (el) { free(cb->err); cb->err = malloc(el + 1); memcpy(cb->err, d + 16, el); cb->err[el] = 0; }
+-        }
+-        xr_take_ranges(d + 16 + ((el + 7) & ~7ull), d + len, 0);
+-    }
++    if (cb && cb->kind == K_Xm2vCommandBuffer && cb->serial == serial && cb->asked) {
++        if (!cb->final) {
++            if (status == 4) xr_take_ranges(d + 16 + ((el + 7) & ~7ull), d + len, 0);
++            cb->status = (uint32_t)status;
++            cb->final = status >= 4;
++            if (el) {
++                free(cb->err);
++                cb->err = strndup((char *)d + 16, el);
++            }
++        }
++        cb->asked = false;
++        if (cb->joining) {
++            pthread_mutex_lock(&rp_mu);
++            pthread_cond_broadcast(&rx_reply);
++            pthread_mutex_unlock(&rp_mu);
++        }
++    }
+     xr_unlock();
+ }
+@@ -711,4 +732,60 @@
+     return m;
+ }
++// Each reply consumes the server's page delta. A synchronous wait, an
++// asynchronous poll and an error query must share one request per command
++// buffer. Keep xr_mu through page publication but never across a wait.
++// Lock order: xr_mu then rp_mu, matching xr_req and renderer disconnect.
++static uint64_t rx_now_ms(void) {
++    struct timespec ts;
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
++}
++
++static int rx_sleep_locked(uint64_t deadline) {
++    if (!deadline) return pthread_cond_wait(&rx_reply, &rp_mu);
++#ifdef __APPLE__
++    uint64_t now = rx_now_ms();
++    if (deadline <= now) return ETIMEDOUT;
++    deadline -= now;
++#endif
++    struct timespec t = {(time_t)(deadline / 1000), (long)(deadline % 1000) * 1000000};
++#ifdef __APPLE__
++    return pthread_cond_timedwait_relative_np(&rx_reply, &rp_mu, &t);
++#else
++    return pthread_cond_clockwait(&rx_reply, &rp_mu, CLOCK_MONOTONIC, &t);
++#endif
++}
++
++// Called and returned with xr_mu held. A finite follower uses its own
++// budget and can leave without cancelling the pending GPU operation.
++static bool rx_join(struct xh *cb, uint64_t *timeout_ms) {
++    if (!cb->asked) return true;
++    uint64_t deadline = 0;
++    if (*timeout_ms) {
++        uint64_t now = rx_now_ms();
++        deadline = *timeout_ms > UINT64_MAX - now ? UINT64_MAX : now + *timeout_ms;
++    }
++    cb->joining++;
++    xr_flush(); // in particular, send a queued non-blocking poll
++    int rc = 0;
++    while (cb->asked && !cb->final && !xr_dead && !rc) {
++        pthread_mutex_lock(&rp_mu);
++        xr_unlock();
++        if (!xr_dead) rc = rx_sleep_locked(deadline);
++        pthread_mutex_unlock(&rp_mu);
++        xr_lock();
++    }
++    cb->joining--;
++    xr_lost(cb);
++    if (cb->final) return true;
++    if (rc) return false;
++    if (deadline) {
++        uint64_t now = rx_now_ms();
++        if (now >= deadline) return false;
++        *timeout_ms = deadline - now;
++    }
++    return true;
++}
++
+ bool xm2v_command_buffer_wait_until_completed(Xm2vCommandBuffer *c, uint64_t timeout_ms) {
+     struct xh *cb = (struct xh *)c;
+@@ -716,5 +793,10 @@
+     xr_lock();
+     xr_lost(cb);
++    if (!cb->final && cb->committed && !rx_join(cb, &timeout_ms)) {
++        xr_unlock();
++        return false;
++    }
+     if (cb->final || !cb->committed) { bool ok = cb->status == 4; xr_unlock(); return ok; }
++    cb->asked = true;
+     xr_flush();
+     uint8_t *m = xr_begin(OP_xm2v_command_buffer_wait_until_completed, xr_req()); uint64_t req = xr_cur_req, id = cb->id, serial = cb->serial;
+@@ -735,5 +817,5 @@
+     xr_lost(cb);
+     uint32_t st = cb->committed && cb->status < 2 ? 2 : cb->status;
+-    if (!cb->final && cb->committed && !cb->asked) {
++    if (!cb->final && cb->committed && !cb->asked && !cb->joining) {
+         cb->asked = true;
+         uint8_t *m = xr_begin(OP_xm2v_command_buffer_status, xr_req());
+@@ -750,5 +832,6 @@
+     xr_lock();
+     xr_lost(cb);
+-    if (cb->final || !cb->committed) { xr_unlock(); return; }
++    if (cb->final || !cb->committed || cb->asked || cb->joining) { xr_unlock(); return; }
++    cb->asked = true;
+     uint8_t *m = xr_begin(OP_xm2v_command_buffer_status, xr_req()); uint64_t req = xr_cur_req, id = cb->id, serial = cb->serial;
+     m = xr_u64(m, cb->id); xr_end(xr_written(m, cb));
+@@ -761,5 +844,5 @@
+     struct xh *cb = (struct xh *)c;
+     if (!cb) return 0;
+-    if (!cb->final) xr_status_now(cb);
++    xr_status_now(cb);
+     xr_lock();
+     size_t n = cb->err ? strlen(cb->err) : 0;
