@@ -80,7 +80,7 @@ static bool compute(id<MTLDevice> device, id<MTLCommandQueue> queue,
     return true;
 }
 
-static bool show(NSData *bytes)
+static bool show(NSData *bytes, bool pci)
 {
     CHECK(bytes.length==RX_STRIDE*RX_HEIGHT);
     CGColorSpaceRef color=CGColorSpaceCreateDeviceRGB();
@@ -100,7 +100,8 @@ static bool show(NSData *bytes)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
         backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed=NO;
-    window.title=@"ryxunx · Radeon 890M · Metal · 2560 × 1600";
+    window.title=pci ? @"ryxunx · Apple virtual GPU · Metal · 2560 × 1600" :
+                       @"ryxunx · Radeon 890M · Metal · 2560 × 1600";
     NSImageView *view=[[NSImageView alloc] initWithFrame:area];
     view.image=[[NSImage alloc] initWithCGImage:frame size:area.size];
     CGImageRelease(frame);
@@ -129,7 +130,7 @@ static bool show(NSData *bytes)
     return true;
 }
 
-static bool raster(id<MTLDevice> device, id<MTLCommandQueue> queue, id<MTLLibrary> lib)
+static bool raster(id<MTLDevice> device, id<MTLCommandQueue> queue, id<MTLLibrary> lib, bool pci)
 {
     MTLRenderPipelineDescriptor *desc=[MTLRenderPipelineDescriptor new];
     desc.vertexFunction=[lib newFunctionWithName:@"ryx_vertex"];
@@ -177,10 +178,10 @@ static bool raster(id<MTLDevice> device, id<MTLCommandQueue> queue, id<MTLLibrar
         pixels[RX_PIXELS/2+pass]^=1;
         CHECK(rx_mismatches(pixels,clip)==1);
     }
-    return show(preview);
+    return show(preview,pci);
 }
 
-static bool run(bool loadOnly,bool systemDevice)
+static bool run(bool loadOnly,bool systemDevice,bool pci)
 {
     NSString *exe=NSBundle.mainBundle.executablePath;
     CHECK(exe.length);
@@ -196,7 +197,10 @@ static bool run(bool loadOnly,bool systemDevice)
         CHECK(openDevice);
         if (loadOnly) return true;
     }
-    io_service_t port=IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching("XnuCpuMetalAccelerator"));
+    // The guest enumerates the Apple PCI device. Only the host can certify
+    // the physical adapter, independently of the guest registry comparison.
+    const char *service=pci ? "AppleParavirtAccelerator" : "XnuCpuMetalAccelerator";
+    io_service_t port=IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching(service));
     CHECK(port);
     uint64_t rid=0;
     bool known=IORegistryEntryGetRegistryEntryID(port,&rid)==KERN_SUCCESS && rid!=0;
@@ -204,10 +208,14 @@ static bool run(bool loadOnly,bool systemDevice)
     IOObjectRelease(port);
     CHECK(gpu);
     CHECK(known && gpu.registryID==rid);
-    if (systemDevice) {
-        CHECK([gpu.name containsString:@"Radeon"] && [gpu.name containsString:@"890M"]);
+    if (pci) {
+        printf("RX Metal PCI default device matches AppleParavirtAccelerator\n");
+    } else {
+        if (systemDevice) {
+            CHECK([gpu.name containsString:@"Radeon"] && [gpu.name containsString:@"890M"]);
+        }
+        printf("RX Metal %s device opened on Radeon 890M\n",systemDevice?"system":"app");
     }
-    printf("RX Metal %s device opened on Radeon 890M\n",systemDevice?"system":"app");
     id<MTLCommandQueue> queue=[gpu newCommandQueueWithMaxCommandBufferCount:2];
     CHECK(queue);
     NSData *input=[NSData dataWithContentsOfFile:[folder stringByAppendingPathComponent:@"panel.metallib"]];
@@ -219,8 +227,9 @@ static bool run(bool loadOnly,bool systemDevice)
     if (!library && err) fprintf(stderr,"RX shader library failure %ld\n",(long)err.code);
     CHECK(library);
     CHECK(compute(gpu,queue,library));
-    CHECK(raster(gpu,queue,library));
-    printf("RX PASS %s Metal compute and render on Radeon\n",systemDevice?"system":"app-local");
+    CHECK(raster(gpu,queue,library,pci));
+    if (pci) printf("RX PASS Apple PCI Metal compute and render\n");
+    else printf("RX PASS %s Metal compute and render on Radeon\n",systemDevice?"system":"app-local");
     return true;
 }
 
@@ -228,11 +237,12 @@ int main(int argc,const char **argv)
 {
     setvbuf(stdout,nullptr,_IOLBF,0);
     bool loadOnly=argc==2 && !strcmp(argv[1],"--load-only");
-    bool systemDevice=argc==2 && !strcmp(argv[1],"--system");
+    bool pci=argc==2 && !strcmp(argv[1],"--pci");
+    bool systemDevice=pci || (argc==2 && !strcmp(argv[1],"--system"));
     if (argc!=1 && !loadOnly && !systemDevice) return 64;
     @autoreleasepool {
         @try {
-            return run(loadOnly,systemDevice)?0:1;
+            return run(loadOnly,systemDevice,pci)?0:1;
         } @catch (NSException *exc) {
             fprintf(stderr,"RX Metal exception %s\n",exc.name.UTF8String);
             return 2;
